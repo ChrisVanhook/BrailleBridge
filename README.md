@@ -1,10 +1,10 @@
 # Tactile Braille Display Simulator
 
-A frontend-only React + Vite application that simulates an 8-cell tactile braille display.
+A frontend-only React + Vite application that simulates a 20-cell tactile braille display window.
 
 ## Features
 
-- 8 braille cells displayed horizontally on larger screens
+- 20 braille cells displayed in a paged window
 - 6-dot braille layout per cell
 - Text input for live translation
 - Support for letters, spaces, common punctuation, capitals, and digits
@@ -38,6 +38,6 @@ A frontend-only React + Vite application that simulates an 8-cell tactile braill
 
 ## Notes
 
-- The simulator renders the first 8 translated braille cells at a time.
+- The simulator renders 20 translated braille cells at a time and pages through longer text with Previous/Next controls.
 - Digits use a number sign followed by the corresponding braille letter pattern.
 - Unsupported characters are shown as empty placeholder cells.
