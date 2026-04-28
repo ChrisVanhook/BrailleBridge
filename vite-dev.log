@@ -1,0 +1,19 @@
+
+> tactile-braille-display-simulator@0.0.0 dev
+> vite --host 127.0.0.1
+
+Port 5173 is in use, trying another one...
+
+  [32m[1mVITE[22m v5.4.21[39m  [2mready in [0m[1m2113[22m[2m[0m ms[22m
+
+  [32m➜[39m  [1mLocal[22m: [2m12:29:14[22m [36m[1m[vite][22m[39m [32mpage reload [39m[2mdata/raw/nfb/nfb_literary_page.html[22m
+[2m12:29:41[22m [36m[1m[vite][22m[39m [32mpage reload [39m[2mdata/raw/nfb/nfb_literary_page.html[22m
+[2m12:30:46[22m [36m[1m[vite][22m[39m [32mpage reload [39m[2mdata/raw/nfb/nfb_literary_page.html[22m
+[2m12:31:00[22m [36m[1m[vite][22m[39m [2m12:31:00[22m [36m[1m[vite][22m[39m [32mpage reload [39m[2m12:33:05[22m [36m[1m[vite][22m[39m [32mpage reload [39m[2mdata/raw/nfb/nfb_literary_page.html[22m
+[2m12:33:23[22m [36m[1m[vite][22m[39m [2m12:33:23[22m [36m[1m[vite][22m[39m [32mpage reload [39m[2m12:34:17[22m [36m[1m[vite][22m[39m [2m12:34:17[22m [36m[1m[vite][22m[39m [32mpage reload [39m[2m12:34:40[22m [36m[1m[vite][22m[39m [32mpage reload [39m[2mdata/raw/nfb/nfb_literary_page.html[22m
+[2m12:35:19[22m [36m[1m[vite][22m[39m [32mpage reload [39m[2mdata/raw/nfb/nfb_literary_page.html[22m
+[2m18:03:09[22m [36m[1m[vite][22m[39m [32mhmr update [39m[2m/src/App.jsx[22m
+[2m18:04:41[22m [36m[1m[vite][22m[39m [32mhmr update [39m[2m/src/styles.css[22m
+[2m18:04:50[22m [36m[1m[vite][22m[39m [32mhmr update [39m[2m/src/App.jsx[22m
+[2m18:07:25[22m [36m[1m[vite][22m[39m [32mhmr update [39m[2m/src/styles.css[22m
+[2m18:07:35[22m [36m[1m[vite][22m[39m [32mhmr update [39m[2m/src/styles.css[22m

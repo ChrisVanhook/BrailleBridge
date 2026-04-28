@@ -1,0 +1,6 @@
+lesson_id: lesson_01
+comparison: decoded_brf vs actual_pdf
+exact_match_rate: 0.000000
+character_accuracy: 0.081608
+decoded_brf_length: 6189
+actual_pdf_length: 6617
