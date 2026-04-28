@@ -1,0 +1,6 @@
+[Error: EPERM: operation not permitted, rmdir 'C:\Users\Chris\OneDrive\Documents\Tactile Braille Display\Tactile-Braille-Display\node_modules\.vite\deps_temp_061909a1'] {
+  errno: -4048,
+  code: 'EPERM',
+  syscall: 'rmdir',
+  path: 'C:\\Users\\Chris\\OneDrive\\Documents\\Tactile Braille Display\\Tactile-Braille-Display\\node_modules\\.vite\\deps_temp_061909a1'
+}

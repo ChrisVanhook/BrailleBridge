@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-const CELL_COUNT = 8;
+const WINDOW_SIZE = 20;
 
 const BRAILLE_MAP = {
   a: [1],
@@ -114,9 +114,16 @@ function BrailleCell({ cell, index }) {
 
 export default function App() {
   const [input, setInput] = useState('Braille');
+  const [windowIndex, setWindowIndex] = useState(0);
   const translatedCells = translateToCells(input);
-  const visibleCells = Array.from({ length: CELL_COUNT }, (_, index) => translatedCells[index] ?? null);
-  const hiddenCount = Math.max(translatedCells.length - CELL_COUNT, 0);
+  const totalWindows = Math.max(Math.ceil(translatedCells.length / WINDOW_SIZE), 1);
+  const currentWindow = Math.min(windowIndex, totalWindows - 1);
+  const start = currentWindow * WINDOW_SIZE;
+  const end = start + WINDOW_SIZE;
+  const visibleCells = Array.from({ length: WINDOW_SIZE }, (_, index) => translatedCells[start + index] ?? null);
+  const hiddenCount = Math.max(translatedCells.length - end, 0);
+  const hasPrevious = currentWindow > 0;
+  const hasNext = currentWindow < totalWindows - 1;
 
   return (
     <main className="app-shell">
@@ -135,14 +142,17 @@ export default function App() {
             type="text"
             value={input}
             placeholder="Type text to translate into braille"
-            onChange={(event) => setInput(event.target.value)}
+            onChange={(event) => {
+              setInput(event.target.value);
+              setWindowIndex(0);
+            }}
           />
         </label>
 
         <div className="status-row">
           <div>
             <span className="status-label">Visible cells</span>
-            <strong>8-cell window</strong>
+            <strong>{WINDOW_SIZE}-cell window</strong>
           </div>
           <div>
             <span className="status-label">Translation status</span>
@@ -155,14 +165,27 @@ export default function App() {
         <div className="panel-header">
           <div>
             <p className="eyebrow">Live Output</p>
-            <h2>Eight tactile cells</h2>
+            <h2>Twenty tactile cells</h2>
           </div>
-          <p className="panel-note">Letters, spaces, common punctuation, capitals, and digits are supported.</p>
+          <div className="panel-controls">
+            <p className="panel-note">Letters, spaces, common punctuation, capitals, and digits are supported.</p>
+            <div className="window-controls" aria-label="Braille window navigation">
+              <button type="button" onClick={() => setWindowIndex((value) => Math.max(value - 1, 0))} disabled={!hasPrevious}>
+                Previous
+              </button>
+              <span>
+                Window {currentWindow + 1} of {totalWindows}
+              </span>
+              <button type="button" onClick={() => setWindowIndex((value) => Math.min(value + 1, totalWindows - 1))} disabled={!hasNext}>
+                Next
+              </button>
+            </div>
+          </div>
         </div>
 
-        <div className="cell-strip">
+        <div className="cell-strip" aria-live="polite">
           {visibleCells.map((cell, index) => (
-            <BrailleCell key={`${cell?.label ?? 'empty'}-${index}`} cell={cell} index={index} />
+            <BrailleCell key={`${cell?.label ?? 'empty'}-${start + index}`} cell={cell} index={start + index} />
           ))}
         </div>
       </section>
