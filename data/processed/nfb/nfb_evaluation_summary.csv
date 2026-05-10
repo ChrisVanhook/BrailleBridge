@@ -1,2 +1,0 @@
-lesson_id,mode,total_examples,exact_match_rate,character_accuracy,token_accuracy,normalized_character_accuracy,contraction_hit_rate,unsupported_symbols,examples_passed,examples_failed
-benchmark_01_19,segment,200,0.79,0.86202,0.980556,0.977398,1.0,,158,42

@@ -1,9 +1,0 @@
-lesson_id: lesson_01
-comparison: translated_pdf vs raw_brf
-exact_match_rate: 0.000000
-character_accuracy: 0.049711
-contraction_hit_rate: 0.285714
-examples_passed: 0
-examples_failed: 1
-unsupported_symbol_count: 1
-unsupported_symbols: #
