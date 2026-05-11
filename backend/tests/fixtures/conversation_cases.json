@@ -1,0 +1,20 @@
+[
+  {
+    "id": "reply_001",
+    "input": "yes i am coming",
+    "expected_contains": ["Yes", "coming"],
+    "style": "spoken_conversation"
+  },
+  {
+    "id": "reply_002",
+    "input": "need help room 214",
+    "expected_contains": ["need help", "Room 214"],
+    "style": "spoken_conversation"
+  },
+  {
+    "id": "reply_003",
+    "input": "tell dr lee i will be late",
+    "expected_contains": ["Dr. Lee", "late"],
+    "style": "spoken_conversation"
+  }
+]

@@ -1,0 +1,32 @@
+[
+  {
+    "id": "tone_001",
+    "input": "Can you come here right now? This is urgent.",
+    "expected_tone": "urgent",
+    "should_display": true
+  },
+  {
+    "id": "tone_002",
+    "input": "Your appointment is Monday at 3 PM.",
+    "expected_tone": "neutral",
+    "should_display": false
+  },
+  {
+    "id": "tone_003",
+    "input": "I am so excited to tell you that your application was approved!",
+    "expected_tone": "excited",
+    "should_display": true
+  },
+  {
+    "id": "tone_004",
+    "input": "I am not completely sure, but I think the meeting moved rooms.",
+    "expected_tone": "uncertain",
+    "should_display": true
+  },
+  {
+    "id": "tone_005",
+    "input": "I am sorry, but the event has been cancelled.",
+    "expected_tone": "sad",
+    "should_display": true
+  }
+]

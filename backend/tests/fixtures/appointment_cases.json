@@ -1,0 +1,50 @@
+[
+  {
+    "id": "appt_001",
+    "input": "Number 1. Your appointment with Dr. Lee is scheduled for Monday at 3 PM in Room 214. Please bring your insurance card and the blue intake form.",
+    "expected_entities": {
+      "names": ["Dr. Lee"],
+      "dates": ["Monday"],
+      "times": ["3 PM"],
+      "locations": ["Room 214"],
+      "action_items": ["bring your insurance card", "bring the blue intake form"]
+    },
+    "expected_tone": "neutral"
+  },
+  {
+    "id": "appt_002",
+    "input": "Number 2. Please come to Building A by 8:30 AM on Thursday for your bloodwork appointment with Nurse Patel.",
+    "expected_entities": {
+      "names": ["Nurse Patel"],
+      "dates": ["Thursday"],
+      "times": ["8:30 AM"],
+      "locations": ["Building A"],
+      "action_items": ["come to Building A", "attend bloodwork appointment"]
+    },
+    "expected_tone": "neutral"
+  },
+  {
+    "id": "appt_003",
+    "input": "Number 3. This is urgent. Please go to the front desk now and ask for Maria before the office closes at 5 PM.",
+    "expected_entities": {
+      "names": ["Maria"],
+      "dates": [],
+      "times": ["5 PM"],
+      "locations": ["front desk"],
+      "action_items": ["go to the front desk", "ask for Maria"]
+    },
+    "expected_tone": "urgent"
+  },
+  {
+    "id": "appt_004",
+    "input": "Number 4. Your follow-up visit with Dr. Hernandez is next Friday at 10:15 AM in Suite 3B.",
+    "expected_entities": {
+      "names": ["Dr. Hernandez"],
+      "dates": ["next Friday"],
+      "times": ["10:15 AM"],
+      "locations": ["Suite 3B"],
+      "action_items": ["attend follow-up visit"]
+    },
+    "expected_tone": "neutral"
+  }
+]
