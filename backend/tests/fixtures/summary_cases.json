@@ -1,0 +1,14 @@
+[
+  {
+    "id": "summary_001",
+    "input": "Your appointment with Dr. Lee is scheduled for Monday at 3 PM in Room 214. Please bring your insurance card and the blue intake form.",
+    "mode": "balanced",
+    "must_include": ["Dr. Lee", "Monday", "3 PM", "Room 214", "insurance card", "blue intake form"]
+  },
+  {
+    "id": "summary_002",
+    "input": "The meeting originally scheduled for 9 AM has been moved to 11 AM in Conference Room B with Maria and James.",
+    "mode": "compact",
+    "must_include": ["11 AM", "Conference Room B", "Maria", "James"]
+  }
+]

@@ -2,9 +2,20 @@
 
 ## Purpose
 
-BrailleBridge is an accessibility middleware application that augments refreshable braille display workflows. The system accepts speech, text, and PDF inputs, processes them through Gemma-powered transcription/summarization/context layers, and outputs accessible text that can be routed through screen readers or simulated in the frontend.
+BrailleBridge is a conversation-focused accessibility middleware application that augments refreshable braille display workflows during spoken interaction. The system captures live or recorded audio, processes speech through Gemma-powered transcription, summarization, tone/context layers, and outputs accessible text that can be routed through existing screen readers to connected refreshable braille displays.
 
-The project should prioritize a working backend, accessible frontend, repeatable demo, and measurable evaluation suite.
+The hackathon MVP should prioritize:
+
+1. Live or recorded audio conversation processing.
+2. Gemma 4 E2B transcription.
+3. Gemma 4 summarization/context processing.
+4. Accessible screen-reader-compatible output regions.
+5. Optional tone/speaker/context display toggles.
+6. Typed reply expansion for bidirectional conversation.
+7. Evaluation of transcription, summarization, entity preservation, latency, and display compression.
+8. A simulated braille display that mirrors the screen-reader output text.
+
+PDF ingestion, direct BrlAPI integration, physical hardware control, and full UEB translation are **not MVP requirements**. They may be discussed as future work.
 
 ---
 
@@ -12,21 +23,177 @@ The project should prioritize a working backend, accessible frontend, repeatable
 
 BrailleBridge does **not** replace screen readers, braille displays, or firmware.
 
-Instead, it acts as an application-layer accessibility augmentation system:
+Instead, it acts as a conversation-focused application-layer accessibility augmentation system:
 
 ```text
-Audio / Text / PDF Input
+Live or Recorded Speech
         ↓
-Gemma Processing Layer
+Gemma 4 E2B Transcription
+        ↓
+Gemma 4 Summarization + Context Processing
         ↓
 BrailleBridge Rendering Layer
         ↓
 Accessible Text Output
         ↓
-Screen Reader / Simulated Braille Display
+Screen Reader
+        ↓
+Refreshable Braille Display / Simulated Display
 ```
 
-Future direct integrations may use BRLTTY/BrlAPI, but the hackathon MVP should route output through accessible application UI and screen-reader-compatible text.
+The primary integration pathway is screen-reader-routed output. BrailleBridge exposes transcripts, summaries, tone labels, speaker labels, and reply text through accessible UI regions so tools such as VoiceOver, NVDA, JAWS, or Orca can route the output to connected braille displays using their existing mechanisms.
+
+Future direct integrations may use BRLTTY/BrlAPI, but the hackathon MVP should showcase screen-reader compatibility rather than bypassing the screen reader.
+
+---
+
+## Critical Scope Corrections
+
+### 1. No MVP PDF Service
+
+Do **not** implement a PDF endpoint or PDF mock service for the MVP.
+
+Rationale:
+
+- Existing screen readers already handle many document/PDF workflows.
+- PDF/image interpretation is a future multimodal extension.
+- The MVP is conversation-focused.
+
+Future work may discuss:
+
+```text
+PDF / document / image input
+        ↓
+Gemma multimodal understanding
+        ↓
+BrailleBridge summary/context rendering
+```
+
+But do not build it now.
+
+---
+
+### 2. No Custom Braille Translation Service for Primary Output
+
+Do **not** build a fake UEB-inspired braille translator as the primary integration path.
+
+Primary MVP output is **accessible plaintext**.
+
+The screen reader handles routing to braille displays and performs the user's configured braille translation/input behavior.
+
+Correct MVP flow:
+
+```text
+BrailleBridge display text
+        ↓
+Screen reader
+        ↓
+Refreshable braille display
+```
+
+Example output:
+
+```text
+MARIA/URG: Bring blue intake form and insurance card.
+```
+
+The simulated braille display should mirror the same accessible output text. It does not need to perform real UEB conversion.
+
+If a visual braille representation is added for demo purposes, use LibLouis or clearly label it as future/optional. Do not claim full UEB compliance without LibLouis.
+
+Future direct mode:
+
+```text
+BrailleBridge
+        ↓
+BrlAPI / BRLTTY
+        ↓
+Device driver
+        ↓
+Refreshable braille display
+```
+
+In direct mode, BrailleBridge would need LibLouis or equivalent translation/back-translation support.
+
+---
+
+### 3. Gemma-First, Not Mock-First
+
+Do **not** implement the core transcription/summarization services as mock-first services.
+
+The intended model stack is:
+
+| Task | Model / Layer |
+|---|---|
+| Audio transcription | Gemma 4 E2B |
+| Summarization | Gemma 4 |
+| Entity preservation | Gemma 4 structured output + validation |
+| Tone/context classification | Gemma 4 structured output, optionally supported by simple rules |
+| Reply expansion | Gemma 4 |
+| Text-to-speech | Browser TTS or platform TTS |
+
+Fallback behavior is allowed only for resilience:
+
+1. If API credentials are missing.
+2. If the Gemma call fails.
+3. If running an offline development demo.
+
+Preferred fallback order:
+
+```text
+Gemma API
+  ↓ if unavailable
+Local Ollama model if configured
+  ↓ if unavailable
+Deterministic demo fallback
+```
+
+Do not describe deterministic fallbacks as the real implementation.
+
+---
+
+### 4. No Mock Speaker Identification as MVP Requirement
+
+Speaker labels should be treated as one of these:
+
+1. User-supplied labels in the demo conversation.
+2. Optional future voice-signature feature.
+3. Structured context metadata when available.
+
+Do not implement fake biometric speaker identification.
+
+For MVP demo, allow speaker label input or scripted demo speaker labels such as:
+
+```text
+Maria
+Front Desk
+Mom
+Unknown Speaker
+```
+
+Future work may include opt-in local voice embeddings, but this is not required now.
+
+---
+
+### 5. Typed Reply Uses Plaintext
+
+The user reply path assumes the screen reader/OS already converts braille keyboard input into plaintext in a focused input field.
+
+Correct MVP flow:
+
+```text
+Braille display keyboard
+        ↓
+Screen reader / OS text input handling
+        ↓
+BrailleBridge reply text box receives plaintext
+        ↓
+Gemma 4 expands reply for spoken conversation
+        ↓
+Text-to-speech output
+```
+
+BrailleBridge should not attempt braille-to-text conversion in the MVP.
 
 ---
 
@@ -34,25 +201,32 @@ Future direct integrations may use BRLTTY/BrlAPI, but the hackathon MVP should r
 
 ### Required
 
-1. Text input processing
-2. Audio upload processing with transcription fallback
-3. PDF upload processing with extraction/summarization fallback
-4. Braille translation output
-5. Reverse braille/text reply expansion
-6. Tone classification with neutral baseline
-7. Optional context display toggles
-8. Simulated braille display panel
-9. Evaluation/test suite
-10. Demo-ready scripted examples
+1. Live audio recording controls: `Begin Streaming` and `Stop Streaming`.
+2. Uploaded recorded audio processing for evaluation.
+3. Sentence-level or chunk-level audio processing.
+4. Gemma 4 E2B transcription service wrapper.
+5. Gemma 4 summarization/context service wrapper.
+6. Optional conversation logging.
+7. Entity extraction/preservation reporting.
+8. Tone classification with neutral baseline.
+9. Context display toggles: tone, speaker, compact summary/full context.
+10. Screen-reader-compatible output region.
+11. Simulated display panel that mirrors screen-reader output.
+12. Typed reply expansion.
+13. Browser/platform text-to-speech for expanded reply.
+14. Evaluation/test suite.
+15. Demo-ready scripted examples.
 
-### Optional / Future Work
+### Explicitly Not Required for MVP
 
-1. Real-time audio streaming
-2. BrlAPI direct output mode
-3. Voice signature enrollment
-4. Full UEB Grade II support
-5. Image description inside PDFs
-6. Physical refreshable braille hardware integration
+1. PDF endpoint.
+2. PDF mock service.
+3. Custom braille translation service.
+4. Fake UEB translator.
+5. BrlAPI direct output.
+6. Physical hardware control.
+7. Voice biometric enrollment.
+8. Mock speaker identification pretending to be real.
 
 ---
 
@@ -72,19 +246,20 @@ braillebridge/
         transcription_service.py
         summarization_service.py
         tone_service.py
-        speaker_service.py
-        pdf_service.py
-        braille_service.py
+        conversation_service.py
         reply_service.py
+        tts_service.py
       utils/
         metrics.py
         text_normalization.py
+        display_rendering.py
     tests/
-      test_braille_translation.py
       test_pipeline_text.py
       test_tone_logic.py
       test_summarization_metrics.py
       test_reply_expansion.py
+      test_display_rendering.py
+      test_uploaded_audio_evaluation.py
       fixtures/
         appointment_cases.json
         conversation_cases.json
@@ -98,20 +273,28 @@ braillebridge/
       App.jsx
       api.js
       components/
-        InputPanel.jsx
-        ProcessingPanel.jsx
+        ConversationControls.jsx
+        LiveTranscript.jsx
+        ScreenReaderOutput.jsx
         ContextTogglePanel.jsx
-        BrailleOutputPanel.jsx
-        SimulatedDevice.jsx
+        SimulatedDisplay.jsx
+        TypedReplyPanel.jsx
+        ExpandedSpeechOutput.jsx
         MetricsPanel.jsx
         DemoConversation.jsx
     package.json
 
   docs/
+    master_build_spec.md
     demo_script.md
     evaluation_plan.md
     architecture.md
     paper_outline.md
+
+  agent_specs/
+    backend_agent.md
+    frontend_agent.md
+    docs_agent.md
 
   README.md
 ```
@@ -137,71 +320,143 @@ Response:
 
 ---
 
-### Process Text
+### Start Live Conversation
 
 ```http
-POST /api/process/text
+POST /api/conversation/start
 ```
 
 Request:
 
 ```json
 {
-  "text": "Your appointment with Dr. Lee is Monday at 3 PM in Room 214.",
   "options": {
     "summarize": true,
     "summary_mode": "balanced",
     "tone_enabled": true,
     "speaker_enabled": true,
-    "braille_type": "UEB Grade II"
+    "log_conversation": true,
+    "tone_confidence_threshold": 0.65
   }
 }
 ```
 
-Response should match the unified pipeline response schema.
+Response:
+
+```json
+{
+  "conversation_id": "conv_001",
+  "status": "started"
+}
+```
 
 ---
 
-### Process Audio
+### Process Live Audio Chunk
 
 ```http
-POST /api/process/audio
+POST /api/conversation/{conversation_id}/audio-chunk
+```
+
+Input:
+
+- multipart upload
+- field name: `chunk`
+- optional field: `sequence_id`
+- optional field: `is_final_sentence`
+
+Behavior:
+
+1. Accept a short recorded audio chunk from the browser.
+2. Send audio to Gemma 4 E2B for transcription.
+3. If Gemma API is unavailable, attempt local Ollama if configured.
+4. If no model is available, use deterministic fallback only for demo resilience.
+5. If the chunk contains a completed sentence, process it through summarization, tone classification, display rendering, and metrics.
+6. If the chunk is incomplete, return `status: buffering`.
+7. If `log_conversation` is enabled, append the processed sentence turn to the conversation log.
+
+Response:
+
+```json
+{
+  "conversation_id": "conv_001",
+  "sequence_id": 3,
+  "status": "processed",
+  "sentence_complete": true,
+  "pipeline_result": {}
+}
+```
+
+---
+
+### Stop Live Conversation
+
+```http
+POST /api/conversation/{conversation_id}/stop
+```
+
+Response:
+
+```json
+{
+  "conversation_id": "conv_001",
+  "status": "stopped",
+  "turn_count": 5,
+  "log_available": true
+}
+```
+
+---
+
+### Get Conversation Log
+
+```http
+GET /api/conversation/{conversation_id}/log
+```
+
+Response:
+
+```json
+{
+  "conversation_id": "conv_001",
+  "turns": [
+    {
+      "turn_id": 1,
+      "speaker_label": "Maria",
+      "raw_text": "Your appointment with Dr. Lee is Monday at 3 PM.",
+      "summary": "Dr. Lee appt Monday 3 PM.",
+      "screen_reader_output": "MARIA: Dr. Lee appt Monday 3 PM.",
+      "tone": "neutral",
+      "timestamp": "2026-05-09T18:00:00"
+    }
+  ]
+}
+```
+
+---
+
+### Process Uploaded Audio for Evaluation
+
+```http
+POST /api/process/uploaded-audio
 ```
 
 Input:
 
 - multipart upload
 - field name: `file`
-- optional field: `options`
+- optional field: `evaluation_mode`
+- optional field: `split_by_numbered_markers`
 
 Behavior:
 
-1. Accept audio file.
-2. Try Gemma transcription if configured.
-3. If no model key/config is available, return deterministic fallback transcript for demo.
-4. Run summarization, tone classification, display rendering, braille translation, and metrics.
+1. Accept a recorded audio file for test/evaluation use.
+2. Transcribe the audio through Gemma 4 E2B.
+3. If `split_by_numbered_markers` is enabled, split transcript into numbered test cases such as `Number 1`, `Number 2`, etc.
+4. Process each sentence or numbered case through summarization, tone classification, display rendering, and metrics.
+5. Return aggregate evaluation metrics plus individual pipeline results.
 
----
-
-### Process PDF
-
-```http
-POST /api/process/pdf
-```
-
-Input:
-
-- multipart upload
-- field name: `file`
-- optional field: `options`
-
-Behavior:
-
-1. Extract readable text from PDF.
-2. If extraction fails or file is image-based, return helpful fallback message.
-3. Summarize extracted content if enabled.
-4. Preserve names, dates, times, locations, and action items.
-5. Return same unified response schema.
+This endpoint is for recorded test files and simulated conversations, not the primary live product workflow.
 
 ---
 
@@ -221,6 +476,12 @@ Request:
 }
 ```
 
+Behavior:
+
+1. Send plaintext reply to Gemma 4 for conversational expansion.
+2. Preserve names, dates, times, locations, and numbers.
+3. Return text ready for browser/platform text-to-speech.
+
 Response:
 
 ```json
@@ -233,41 +494,25 @@ Response:
 
 ---
 
-### Braille Translate
+### Optional Text Processing Endpoint for Testing Only
 
 ```http
-POST /api/braille/translate
+POST /api/dev/process-text
 ```
 
-Request:
+This endpoint may be implemented for deterministic testing of summarization, display rendering, and tone logic without audio.
 
-```json
-{
-  "text": "MOM/URG: Can you come here?",
-  "braille_type": "UEB Grade II"
-}
-```
-
-Response:
-
-```json
-{
-  "text": "MOM/URG: Can you come here?",
-  "braille_unicode": "...",
-  "cells": [[1,3,4], [1,3,5], [1,3,4]],
-  "estimated_cells": 28
-}
-```
+It is not the main product workflow.
 
 ---
 
 ## Unified Pipeline Response Schema
 
-All process endpoints should return this shape:
+All processed speech turns should return this shape:
 
 ```json
 {
-  "input_type": "audio | text | pdf",
+  "input_type": "live_audio | uploaded_audio | dev_text",
   "raw_text": "Can you come here right now?",
   "summary": "Can you come here right now?",
   "entities": {
@@ -284,22 +529,20 @@ All process endpoints should return this shape:
     "should_display": true
   },
   "speaker": {
-    "label": "Mom",
-    "confidence": 0.84,
-    "display_prefix": "MOM",
+    "label": "Maria",
+    "confidence": null,
+    "display_prefix": "MARIA",
+    "source": "user_supplied | scripted_demo | unknown",
     "should_display": true
   },
   "display_modes": {
     "default": "Can you come here right now?",
     "tone": "URG: Can you come here right now?",
-    "speaker": "MOM: Can you come here right now?",
-    "full_context": "MOM/URG: Can you come here right now?"
+    "speaker": "MARIA: Can you come here right now?",
+    "full_context": "MARIA/URG: Can you come here right now?"
   },
-  "braille": {
-    "unicode": "...",
-    "cells": [[1,4], [1], [1,3,4,5]],
-    "estimated_cells": 28
-  },
+  "screen_reader_output": "MARIA/URG: Can you come here right now?",
+  "simulated_display_output": "MARIA/URG: Can you come here right now?",
   "metrics": {
     "latency_ms": 812,
     "char_count_original": 30,
@@ -353,8 +596,8 @@ Given:
 
 ```json
 {
-  "speaker": "Mom",
-  "speaker_prefix": "MOM",
+  "speaker_label": "Maria",
+  "speaker_prefix": "MARIA",
   "tone": "urgent",
   "tone_prefix": "URG",
   "text": "Can you come here right now?"
@@ -367,8 +610,8 @@ Generate:
 {
   "default": "Can you come here right now?",
   "tone": "URG: Can you come here right now?",
-  "speaker": "MOM: Can you come here right now?",
-  "full_context": "MOM/URG: Can you come here right now?"
+  "speaker": "MARIA: Can you come here right now?",
+  "full_context": "MARIA/URG: Can you come here right now?"
 }
 ```
 
@@ -378,8 +621,8 @@ If tone is neutral or below confidence threshold:
 {
   "default": "Can you come here right now?",
   "tone": "Can you come here right now?",
-  "speaker": "MOM: Can you come here right now?",
-  "full_context": "MOM: Can you come here right now?"
+  "speaker": "MARIA: Can you come here right now?",
+  "full_context": "MARIA: Can you come here right now?"
 }
 ```
 
@@ -387,17 +630,20 @@ If tone is neutral or below confidence threshold:
 
 ## Accessibility Requirements for Frontend
 
-The frontend should be usable through screen readers.
+The frontend should explicitly demonstrate screen-reader compatibility.
 
 Use:
 
 - real buttons
 - real textareas
-- real file inputs
+- real input fields
 - proper labels
 - keyboard focus order
-- `aria-live="polite"` for updated output
+- `aria-live="polite"` for streaming transcript and output updates
+- `aria-live="assertive"` only for urgent alerts if needed
 - `aria-label` for toggle buttons when needed
+- visible focus states
+- a dedicated `Screen Reader Output` region containing exactly the text intended for assistive-technology routing
 
 Avoid:
 
@@ -406,7 +652,42 @@ Avoid:
 - visual-only state
 - requiring mouse interactions
 
-The simulated braille display should show exactly what would be routed to a screen reader or braille display.
+The simulated display should show the exact same text as the screen-reader output region so the demo clearly shows that BrailleBridge is augmenting existing accessibility workflows rather than bypassing them.
+
+Recommended frontend panels:
+
+1. Conversation Controls
+   - Begin Streaming
+   - Stop Streaming
+   - Enable Conversation Log
+
+2. Live Transcript
+   - sentence-level transcript updates
+
+3. Screen Reader Output
+   - accessible live region
+   - exact routed display text
+
+4. Context Toggles
+   - Tone
+   - Speaker
+   - Full Context
+   - Compact Summary
+
+5. Simulated Display
+   - visual representation of routed text
+
+6. Typed Reply
+   - plaintext reply input representing braille keyboard entry through a screen reader
+
+7. Expanded Speech Output
+   - text-to-speech-ready response
+
+8. Metrics
+   - latency
+   - compression
+   - entity preservation
+   - tone display rate
 
 ---
 
@@ -414,18 +695,18 @@ The simulated braille display should show exactly what would be routed to a scre
 
 ## Evaluation Philosophy
 
-The test suite should validate whether BrailleBridge preserves useful information under tactile bandwidth constraints.
+The test suite should validate whether BrailleBridge preserves useful information under tactile bandwidth constraints during conversation.
 
 Primary evaluation categories:
 
-1. Transcription accuracy
-2. Entity preservation
-3. Summarization compression
-4. Tone classification behavior
-5. Display mode correctness
-6. Braille translation coverage
-7. Reply expansion quality
-8. End-to-end pipeline stability
+1. Audio transcription accuracy.
+2. Entity preservation.
+3. Summarization compression.
+4. Tone classification behavior.
+5. Display mode correctness.
+6. Screen-reader output correctness.
+7. Reply expansion quality.
+8. End-to-end pipeline stability.
 
 ---
 
@@ -515,7 +796,7 @@ Number 8. Your prescription will be ready tomorrow after 2 PM at the pharmacy co
 Expected use:
 
 1. Upload the long audio file.
-2. Gemma transcribes it.
+2. Gemma 4 E2B transcribes it.
 3. Backend splits by `Number X.` markers.
 4. Evaluate each segment against expected entities and tone.
 
@@ -523,11 +804,11 @@ Expected use:
 
 ## Transcription Evaluation
 
-Implement `test_transcription_numbered_audio.py` or a utility script.
+Implement an uploaded audio evaluation utility.
 
 Metrics:
 
-### Word Error Rate Approximation
+### Word Accuracy Approximation
 
 For hackathon purposes, implement simple normalized word overlap:
 
@@ -549,17 +830,6 @@ For each numbered sentence:
 entity_preservation_rate = preserved_entities / expected_entities
 ```
 
-Example:
-
-```json
-{
-  "case_id": "appt_001",
-  "expected_entities": 5,
-  "preserved_entities": 5,
-  "entity_preservation_rate": 1.0
-}
-```
-
 ---
 
 ## Summarization Evaluation
@@ -579,25 +849,6 @@ Expected target:
 Balanced mode: 30–60% compression
 Compact mode: 50–80% compression
 Entity preservation: >= 80% for names/dates/times/locations
-```
-
-Test examples:
-
-```json
-[
-  {
-    "id": "summary_001",
-    "input": "Your appointment with Dr. Lee is scheduled for Monday at 3 PM in Room 214. Please bring your insurance card and the blue intake form.",
-    "mode": "balanced",
-    "must_include": ["Dr. Lee", "Monday", "3 PM", "Room 214", "insurance card", "blue intake form"]
-  },
-  {
-    "id": "summary_002",
-    "input": "The meeting originally scheduled for 9 AM has been moved to 11 AM in Conference Room B with Maria and James.",
-    "mode": "compact",
-    "must_include": ["11 AM", "Conference Room B", "Maria", "James"]
-  }
-]
 ```
 
 ---
@@ -647,118 +898,6 @@ Test behavior:
 2. Non-neutral should display only if confidence >= 0.65.
 3. Output classes must be restricted to allowed labels.
 4. Unknown/low-confidence results should fall back to neutral.
-
----
-
-## Display Mode Evaluation
-
-Input:
-
-```json
-{
-  "text": "Can you come here right now?",
-  "tone": {
-    "label": "urgent",
-    "confidence": 0.82,
-    "display_prefix": "URG"
-  },
-  "speaker": {
-    "label": "Mom",
-    "confidence": 0.91,
-    "display_prefix": "MOM"
-  }
-}
-```
-
-Expected output:
-
-```json
-{
-  "default": "Can you come here right now?",
-  "tone": "URG: Can you come here right now?",
-  "speaker": "MOM: Can you come here right now?",
-  "full_context": "MOM/URG: Can you come here right now?"
-}
-```
-
-Also test neutral tone:
-
-```json
-{
-  "text": "Your appointment is Monday.",
-  "tone": {
-    "label": "neutral",
-    "confidence": 0.9,
-    "display_prefix": ""
-  },
-  "speaker": {
-    "label": "Front Desk",
-    "confidence": 0.8,
-    "display_prefix": "FRONT"
-  }
-}
-```
-
-Expected:
-
-```json
-{
-  "default": "Your appointment is Monday.",
-  "tone": "Your appointment is Monday.",
-  "speaker": "FRONT: Your appointment is Monday.",
-  "full_context": "FRONT: Your appointment is Monday."
-}
-```
-
----
-
-## Braille Translation Evaluation
-
-Create tests for deterministic coverage.
-
-Required support:
-
-- lowercase letters a-z
-- uppercase normalization
-- spaces
-- comma
-- period
-- question mark
-- exclamation mark
-- colon
-- slash
-- numbers if feasible
-- simple prefixes like `URG:` and `MOM:`
-
-Test cases:
-
-```json
-[
-  {
-    "input": "can you help me",
-    "expected_nonempty": true
-  },
-  {
-    "input": "URG: can you help me?",
-    "expected_nonempty": true
-  },
-  {
-    "input": "MOM/URG: come now!",
-    "expected_nonempty": true
-  },
-  {
-    "input": "Dr. Lee Monday 3 PM Room 214",
-    "expected_nonempty": true
-  }
-]
-```
-
-Metrics:
-
-```text
-character_coverage = supported_characters / total_characters
-estimated_cells = number_of_output_cells
-```
 
 ---
 
@@ -818,7 +957,7 @@ Create a frontend demo flow called `Run Conversation Demo`.
 
 ### Demo Scenario
 
-A receptionist or family member speaks to the user. BrailleBridge transcribes, summarizes, and displays the message. The user replies through text input representing braille keyboard entry. BrailleBridge expands the reply and sends it to speech output.
+A receptionist or family member speaks to the user. BrailleBridge transcribes, summarizes, and displays the message. The user replies through text input representing braille keyboard entry routed through a screen reader. BrailleBridge expands the reply and sends it to speech output.
 
 ### Conversation Turn 1
 
@@ -902,19 +1041,23 @@ Frontend should display metrics in a simple table.
 
 Build in this order:
 
-1. Pydantic schemas
-2. Deterministic text processing route
-3. Display mode rendering
-4. Braille translation service
-5. Metrics service
-6. Frontend text demo
-7. Tone test cases
-8. Appointment test fixtures
-9. Reply expansion route
-10. Conversation demo panel
-11. Audio upload fallback
-12. PDF upload fallback
-13. README and demo script
+1. Pydantic schemas.
+2. Gemma service wrapper.
+3. Audio transcription route using Gemma 4 E2B.
+4. Conversation start/stop/log endpoints.
+5. Sentence/chunk processing pipeline.
+6. Summarization/context processing using Gemma 4.
+7. Display mode rendering.
+8. Tone logic with neutral baseline.
+9. Metrics service.
+10. Uploaded audio evaluation route.
+11. Reply expansion route.
+12. Frontend conversation controls.
+13. Screen-reader output panel.
+14. Simulated display panel.
+15. Metrics panel.
+16. Demo conversation flow.
+17. README and demo script.
 
 ---
 
@@ -923,15 +1066,18 @@ Build in this order:
 When implementing:
 
 1. Prefer clear, testable functions over clever abstractions.
-2. Keep Gemma calls behind service wrappers.
-3. If API credentials are missing, use deterministic mock outputs.
-4. Do not block demo functionality on external model availability.
-5. Make all frontend output accessible.
-6. Keep direct BrlAPI integration as future work only.
-7. Do not claim full UEB Grade II compliance unless Liblouis or equivalent is integrated.
-8. Use `UEB-inspired` or `partial UEB-compatible` language for current translator.
-9. Add pytest tests for all deterministic layers.
-10. Make the demo work with one button.
+2. Keep all Gemma calls behind service wrappers.
+3. Use Gemma 4 E2B for transcription.
+4. Use Gemma 4 for summarization, context extraction, tone classification, and reply expansion.
+5. Add Ollama only as an optional local fallback path.
+6. Use deterministic fallback only if all model paths are unavailable.
+7. Do not implement PDF processing.
+8. Do not implement fake braille translation.
+9. Do not implement BrlAPI integration for MVP.
+10. Do not implement fake biometric speaker recognition.
+11. Make all frontend output accessible.
+12. Make the demo work with one button.
+13. Add pytest tests for deterministic rendering, metrics, tone thresholds, and schema behavior.
 
 ---
 
@@ -951,10 +1097,14 @@ Include:
    npm run dev
 
 3. Open the app.
-4. Click Run Demo.
-5. Toggle tone/speaker overlays.
-6. Try reply expansion.
-7. View simulated braille display and metrics.
+4. Click Begin Streaming.
+5. Speak a demo sentence.
+6. Watch BrailleBridge process completed sentences into accessible screen-reader output.
+7. Toggle tone/speaker overlays.
+8. Enable or disable conversation logging.
+9. Try typed reply expansion.
+10. View the simulated display and metrics.
+11. Upload a recorded evaluation conversation if desired.
 ```
 
 ---
@@ -965,11 +1115,11 @@ Recommended wording:
 
 > BrailleBridge is designed as an application-layer augmentation system for refreshable braille workflows. Rather than bypassing existing screen readers or device firmware, the prototype exposes model-generated transcripts, summaries, and optional context overlays through accessible UI elements that can be routed to connected braille displays by existing screen-reader infrastructure.
 
-> The system emphasizes tactile bandwidth optimization: long-form speech and document content can be summarized into compact chunks while preserving critical entities such as names, dates, times, locations, and action items.
+> The system emphasizes tactile bandwidth optimization: live spoken conversation can be summarized into compact chunks while preserving critical entities such as names, dates, times, locations, and action items.
 
 > Tone overlays are conservatively displayed only when non-neutral conversational cues exceed a confidence threshold, reducing unnecessary tactile verbosity.
 
-> In future work, BrailleBridge may integrate directly with BRLTTY/BrlAPI to control supported refreshable braille displays and read braille keyboard events at the application layer.
+> In future work, BrailleBridge may integrate directly with BRLTTY/BrlAPI to control supported refreshable braille displays and read braille keyboard events at the application layer. Future multimodal extensions may also explore document/PDF/image understanding beyond what existing screen-reader workflows provide.
 
 ---
 
@@ -977,10 +1127,13 @@ Recommended wording:
 
 BrailleBridge demonstrates a working AI accessibility middleware pipeline that:
 
-1. Converts audio/text/PDF input into tactile-friendly output.
-2. Preserves key details through entity-aware summarization.
-3. Supports optional tone and speaker context overlays.
-4. Simulates refreshable braille display output.
-5. Enables bidirectional conversation through text reply expansion.
-6. Is designed to integrate with existing screen-reader and braille display workflows.
+1. Converts live and recorded spoken conversation into tactile-friendly accessible output.
+2. Processes speech at the sentence/chunk level.
+3. Demonstrates screen-reader-compatible output through accessible live regions.
+4. Optionally logs full conversation turns for review.
+5. Preserves key details through entity-aware summarization.
+6. Supports optional tone and speaker context overlays.
+7. Simulates refreshable braille display output by mirroring the screen-reader output text.
+8. Enables bidirectional conversation through typed reply expansion and text-to-speech output.
+9. Is designed to integrate with existing screen-reader and braille display workflows.
 
