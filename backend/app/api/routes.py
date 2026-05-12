@@ -16,16 +16,53 @@ from ..utils.metrics import calculate_metrics, calculate_entity_preservation_rat
 import time
 
 router = APIRouter()
-conversation_service = ConversationService()
-reply_service = ReplyService()
-transcription_service = TranscriptionService()
-summarization_service = SummarizationService()
-tone_service = ToneService()
+conversation_service = None
+reply_service = None
+transcription_service = None
+summarization_service = None
+tone_service = None
+
+
+def get_conversation_service() -> ConversationService:
+    global conversation_service
+    if conversation_service is None:
+        conversation_service = ConversationService()
+    return conversation_service
+
+
+def get_reply_service() -> ReplyService:
+    global reply_service
+    if reply_service is None:
+        reply_service = ReplyService()
+    return reply_service
+
+
+def get_transcription_service() -> TranscriptionService:
+    global transcription_service
+    if transcription_service is None:
+        transcription_service = TranscriptionService()
+    return transcription_service
+
+
+def get_summarization_service() -> SummarizationService:
+    global summarization_service
+    if summarization_service is None:
+        summarization_service = SummarizationService()
+    return summarization_service
+
+
+def get_tone_service() -> ToneService:
+    global tone_service
+    if tone_service is None:
+        tone_service = ToneService()
+    return tone_service
+
 
 @router.post("/conversation/start", response_model=StartConversationResponse)
 async def start_conversation(request: StartConversationRequest):
     """Start a new live conversation."""
-    conversation_id = conversation_service.start_conversation(request.options)
+    service = get_conversation_service()
+    conversation_id = service.start_conversation(request.options)
     return StartConversationResponse(conversation_id=conversation_id)
 
 @router.post("/conversation/{conversation_id}/audio-chunk", response_model=AudioChunkResponse)
@@ -37,10 +74,11 @@ async def process_audio_chunk(
 ):
     """Process a live audio chunk."""
     try:
+        service = get_conversation_service()
         audio_data = await chunk.read()
         mime_type = chunk.content_type or "audio/webm"
 
-        result = await conversation_service.process_audio_chunk(
+        result = await service.process_audio_chunk(
             conversation_id, audio_data, mime_type, sequence_id, is_final_sentence
         )
         return AudioChunkResponse(**result)
@@ -53,7 +91,8 @@ async def process_audio_chunk(
 async def stop_conversation(conversation_id: str):
     """Stop a live conversation."""
     try:
-        result = conversation_service.stop_conversation(conversation_id)
+        service = get_conversation_service()
+        result = service.stop_conversation(conversation_id)
         return StopConversationResponse(**result)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
@@ -62,7 +101,8 @@ async def stop_conversation(conversation_id: str):
 async def get_conversation_log(conversation_id: str):
     """Get the conversation log."""
     try:
-        turns = conversation_service.get_conversation_log(conversation_id)
+        service = get_conversation_service()
+        turns = service.get_conversation_log(conversation_id)
         return ConversationLogResponse(conversation_id=conversation_id, turns=turns)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
@@ -79,19 +119,24 @@ async def process_uploaded_audio(
         mime_type = file.content_type or "audio/webm"
 
         # Transcribe the audio
-        transcripts = await transcription_service.transcribe_uploaded_audio(
+        transcription = get_transcription_service()
+        transcripts = await transcription.transcribe_uploaded_audio(
             audio_data, mime_type, split_by_numbered_markers
         )
+        print(f"Uploaded audio received: segments={len(transcripts)}, split_by_numbered_markers={split_by_numbered_markers}")
 
         evaluation_results = []
         start_time = time.time()
 
+        summarization = get_summarization_service()
+        tone = get_tone_service()
+
         for i, transcript in enumerate(transcripts):
             # Process each segment through the pipeline
-            summary, summary_source = await summarization_service.summarize(transcript, "balanced")
+            summary, summary_source = await summarization.summarize(transcript, "balanced")
             entities = extract_entities(transcript)
-            tone_result = await tone_service.classify_tone(transcript)
-            tone_result["should_display"] = tone_service.should_display_tone(tone_result)
+            tone_result = await tone.classify_tone(transcript)
+            tone_result["should_display"] = tone.should_display_tone(tone_result)
 
             # Placeholder speaker
             speaker_result = {
@@ -149,7 +194,8 @@ async def process_uploaded_audio(
 async def expand_reply(request: ReplyExpandRequest):
     """Expand a typed reply for speech output."""
     try:
-        expanded_text = await reply_service.expand_reply(
+        service = get_reply_service()
+        expanded_text = await service.expand_reply(
             request.input_text, request.style, request.preserve_entities
         )
         return ReplyExpandResponse(
