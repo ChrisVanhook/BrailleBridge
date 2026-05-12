@@ -1,13 +1,12 @@
 import asyncio
 import os
 from typing import Optional, Dict, Any, Tuple
-from google import genai
 from ..utils.text_normalization import extract_entities
 
-DEFAULT_SUMMARY_MODEL = "gemini-flash"
-DEFAULT_TRANSCRIPTION_MODEL = "gemini-1.5-pro"
-DEFAULT_SUMMARY_FALLBACK_MODEL = "gemini-flash"
-DEFAULT_TRANSCRIPTION_FALLBACK_MODEL = "gemini-1.5-pro"
+DEFAULT_SUMMARY_MODEL = "gemma-4-31b-it"
+DEFAULT_TRANSCRIPTION_MODEL = "gemini-2.5-flash"
+DEFAULT_SUMMARY_FALLBACK_MODEL = "gemma-4-31b-it"
+DEFAULT_TRANSCRIPTION_FALLBACK_MODEL = "gemini-2.0-flash"
 
 class GemmaService:
     def __init__(self):
@@ -18,70 +17,109 @@ class GemmaService:
         self.fallback_transcription_model = os.getenv("GEMMA_TRANSCRIPTION_FALLBACK_MODEL", DEFAULT_TRANSCRIPTION_FALLBACK_MODEL)
         self.request_timeout = 20.0
         self.connect_timeout = 5.0
-        self.gemma_client = genai.Client(api_key=self.gemma_api_key) if self.gemma_api_key else None
+        self.gemma_client = None
+        self.gemma_types = None
+        self.gemma_client_initialized = False
 
     def _log_request(self, action: str, model: str, provider: str = "gemma-sdk") -> None:
         print(f"GemmaService: action={action}, provider={provider}, model={model}, api_key_detected={bool(self.gemma_api_key)}")
 
     async def _run_in_thread(self, func, *args, **kwargs):
-        return await asyncio.to_thread(func, *args, **kwargs)
+        try:
+            return await asyncio.wait_for(
+                asyncio.to_thread(func, *args, **kwargs),
+                timeout=self.request_timeout,
+            )
+        except asyncio.TimeoutError:
+            raise TimeoutError("GemmaService: request timed out")
 
     def _extract_response_text(self, response: Any) -> str:
         if response is None:
             return ""
-        if isinstance(response, str):
-            return response
-        if hasattr(response, "output"):
-            output = response.output
-            if isinstance(output, (list, tuple)) and output:
-                first = output[0]
-                if hasattr(first, "content"):
-                    content = first.content
-                    if isinstance(content, (list, tuple)) and content:
-                        first_chunk = content[0]
-                        if hasattr(first_chunk, "text"):
-                            return str(first_chunk.text)
-                        if isinstance(first_chunk, dict):
-                            return str(first_chunk.get("text", ""))
-        if hasattr(response, "response"):
-            return str(response.response)
-        if hasattr(response, "content"):
-            return str(response.content)
-        return str(response)
+        if hasattr(response, "text") and response.text:
+            return response.text.strip()
+        return str(response).strip()
+
+    def _ensure_client(self) -> bool:
+        if self.gemma_client_initialized:
+            return bool(self.gemma_client)
+
+        self.gemma_client_initialized = True
+        if not self.gemma_api_key:
+            return False
+
+        try:
+            from google import genai
+            from google.genai import types
+            self.gemma_client = genai.Client(api_key=self.gemma_api_key)
+            self.gemma_types = types
+            return True
+        except Exception as e:
+            print(f"GemmaService: failed to initialize GenAI client ({type(e).__name__}: {e})")
+            self.gemma_client = None
+            self.gemma_types = None
+            return False
 
     async def transcribe_audio(self, audio_data: bytes, mime_type: str) -> str:
-        """Transcribe audio using the Gemini/Gemma SDK or deterministic fallback."""
-        if not self.gemma_client:
+        """Transcribe audio using Gemini/Gemma SDK or deterministic fallback."""
+        if not self._ensure_client():
+            print("GemmaService: transcription_source=fallback")
             return self._deterministic_transcription_fallback(audio_data)
 
-        models = [self.gemma_transcription_model, self.fallback_transcription_model]
+        models = [
+            self.gemma_transcription_model,
+            self.fallback_transcription_model,
+        ]
+
         for model in models:
             if not model:
                 continue
+
             self._log_request("transcribe", model)
-            audio_api = getattr(self.gemma_client, "audio", None)
-            if not audio_api or not hasattr(audio_api, "speech_to_text"):
-                print("GemmaService: SDK audio transcription not supported by installed library")
-                break
+
             try:
                 response = await self._run_in_thread(
-                    audio_api.speech_to_text,
-                    audio=audio_data,
+                    self.gemma_client.models.generate_content,
                     model=model,
-                    timeout=self.request_timeout,
-                )
-                transcript = self._extract_response_text(response)
-                if transcript:
-                    return transcript
-                print(f"GemmaService: transcription returned no text for model {model}")
-            except Exception as e:
-                print(f"GemmaService: transcription failed on model {model} ({type(e).__name__})")
+                    contents=[
+                        """Transcribe this audio exactly.
 
+Important formatting rules:
+- Preserve numbered markers in numeric form.
+- If the speaker says "Number one", output "Number 1."
+- If the speaker says "Number two", output "Number 2."
+- Preserve sentence boundaries and punctuation.
+- Return only the transcript text.""",
+                        self.gemma_types.Part.from_bytes(
+                            data=audio_data,
+                            mime_type=mime_type,
+                        ),
+                    ],
+                )
+
+                transcript = self._extract_response_text(response)
+
+                if transcript:
+                    print("GemmaService: transcription_source=model")
+                    return transcript.strip()
+
+                print(f"GemmaService: transcription returned no text for model {model}")
+
+            except TimeoutError as e:
+                print(f"GemmaService: transcription timed out on model {model}: {e}")
+            except Exception as e:
+                print(
+                    f"GemmaService: transcription failed on model {model} "
+                    f"({type(e).__name__}: {e})"
+                )
+
+        print("GemmaService: transcription_source=fallback")
         return self._deterministic_transcription_fallback(audio_data)
 
     async def summarize_text(self, text: str, mode: str = "balanced") -> Tuple[str, str]:
         """Summarize text using the Gemini/Gemma SDK or deterministic fallback."""
-        if not self.gemma_client:
+        if not self._ensure_client():
+            print("GemmaService: summarization_source=fallback")
             return self._deterministic_summarization_fallback(text, mode), "deterministic_fallback"
 
         models = [self.gemma_summary_model, self.fallback_summary_model]
@@ -92,19 +130,22 @@ class GemmaService:
             self._log_request("summarize", model)
             try:
                 response = await self._run_in_thread(
-                    self.gemma_client.responses.create,
+                    self.gemma_client.models.generate_content,
                     model=model,
-                    input=prompt,
-                    timeout=self.request_timeout,
+                    contents=prompt,
                 )
                 summary = self._extract_response_text(response)
                 if summary:
                     source = "gemma" if model == self.gemma_summary_model else "gemini_fallback"
+                    print(f"GemmaService: summarization_source={source}")
                     return summary, source
                 print(f"GemmaService: summarization returned no text for model {model}")
+            except TimeoutError as e:
+                print(f"GemmaService: summarization timed out on model {model}: {e}")
             except Exception as e:
-                print(f"GemmaService: summarization failed on model {model} ({type(e).__name__})")
+                print(f"GemmaService: summarization failed on model {model} ({type(e).__name__}: {repr(e)})")
 
+        print("GemmaService: summarization_source=fallback")
         return self._deterministic_summarization_fallback(text, mode), "deterministic_fallback"
 
     def _build_tactile_summary_prompt(self, text: str, mode: str) -> str:
@@ -142,9 +183,9 @@ Summary:"""
             self._log_request("classify-tone", model)
             try:
                 response = await self._run_in_thread(
-                    self.gemma_client.responses.create,
+                    self.gemma_client.models.generate_content,
                     model=model,
-                    input=f"Classify the tone of this text as one of: neutral, urgent, excited, uncertain, sad. Return JSON with 'label' and 'confidence': {text}",
+                    contents=f"Classify the tone of this text as one of: neutral, urgent, excited, uncertain, sad. Return JSON with 'label' and 'confidence': {text}",
                     timeout=self.request_timeout,
                 )
                 response_text = self._extract_response_text(response)
@@ -177,10 +218,9 @@ Summary:"""
             self._log_request("expand-reply", model)
             try:
                 response = await self._run_in_thread(
-                    self.gemma_client.responses.create,
+                    self.gemma_client.models.generate_content,
                     model=model,
-                    input=f"Expand this abbreviated reply into full spoken conversation text: {text}",
-                    timeout=self.request_timeout,
+                    contents=f"Expand this abbreviated reply into full spoken conversation text: {text}",
                 )
                 expanded = self._extract_response_text(response)
                 if expanded:
