@@ -73,7 +73,7 @@ class ConversationService:
         start_time = time.time()
 
         # Step 1: Transcribe
-        raw_text = await self.transcription_service.transcribe_chunk(audio_data, mime_type)
+        raw_text, transcription_source = await self.transcription_service.transcribe_chunk(audio_data, mime_type)
 
         # For MVP, assume each chunk is a complete sentence if is_final_sentence is True
         # In real implementation, would need sentence detection
@@ -118,6 +118,8 @@ class ConversationService:
         # Step 7: Calculate metrics
         latency_ms = int((time.time() - start_time) * 1000)
         metrics = calculate_metrics(raw_text, display_output, entities, tone_result["should_display"])
+        metrics.latency_ms = latency_ms
+        metrics.transcription_source = transcription_source
 
         # Create unified response
         pipeline_result = UnifiedPipelineResponse(
@@ -125,6 +127,7 @@ class ConversationService:
             raw_text=raw_text,
             summary=summary,
             summary_source=summary_source,
+            transcription_source=transcription_source,
             entities=entities,
             tone=tone_result,
             speaker=speaker_result,
