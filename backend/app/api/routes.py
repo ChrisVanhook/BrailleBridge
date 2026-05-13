@@ -120,10 +120,15 @@ async def process_uploaded_audio(
 
         # Transcribe the audio
         transcription = get_transcription_service()
-        transcripts = await transcription.transcribe_uploaded_audio(
+        transcripts, transcription_source = await transcription.transcribe_uploaded_audio(
             audio_data, mime_type, split_by_numbered_markers
         )
-        print(f"Uploaded audio received: segments={len(transcripts)}, split_by_numbered_markers={split_by_numbered_markers}")
+        print(
+            "Uploaded audio received: "
+            f"segments={len(transcripts)}, split_by_numbered_markers={split_by_numbered_markers}, "
+            f"field=file, mime_type={mime_type}, audio_byte_length={len(audio_data)}, "
+            f"transcription_source={transcription_source}"
+        )
 
         evaluation_results = []
         start_time = time.time()
@@ -154,6 +159,7 @@ async def process_uploaded_audio(
 
             latency_ms = int((time.time() - start_time) * 1000 / len(transcripts))
             metrics = calculate_metrics(transcript, display_output, entities, tone_result["should_display"])
+            metrics.transcription_source = transcription_source
 
             from ..models.schemas import UnifiedPipelineResponse
             result = UnifiedPipelineResponse(
@@ -161,6 +167,7 @@ async def process_uploaded_audio(
                 raw_text=transcript,
                 summary=summary,
                 summary_source=summary_source,
+                transcription_source=transcription_source,
                 entities=entities,
                 tone=tone_result,
                 speaker=speaker_result,
@@ -180,7 +187,8 @@ async def process_uploaded_audio(
         aggregate_metrics = {
             "total_segments": len(evaluation_results),
             "average_latency_ms": sum(r.metrics.latency_ms for r in evaluation_results) / len(evaluation_results) if evaluation_results else 0,
-            "average_compression_ratio": sum(r.metrics.compression_ratio for r in evaluation_results) / len(evaluation_results) if evaluation_results else 0
+            "average_compression_ratio": sum(r.metrics.compression_ratio for r in evaluation_results) / len(evaluation_results) if evaluation_results else 0,
+            "transcription_source": transcription_source
         }
 
         return UploadedAudioResponse(
@@ -195,12 +203,14 @@ async def expand_reply(request: ReplyExpandRequest):
     """Expand a typed reply for speech output."""
     try:
         service = get_reply_service()
-        expanded_text = await service.expand_reply(
+        expanded_text, reply_source = await service.expand_reply(
             request.input_text, request.style, request.preserve_entities
         )
+        print(f"DEBUG: reply_source = {reply_source}")
         return ReplyExpandResponse(
             input_text=request.input_text,
             expanded_text=expanded_text,
+            reply_source=reply_source,
             tts_ready=True
         )
     except Exception as e:

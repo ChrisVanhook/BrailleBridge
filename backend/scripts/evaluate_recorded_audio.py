@@ -104,26 +104,14 @@ async def main() -> None:
     summarization_service = SummarizationService()
     tone_service = ToneService()
 
-    gemma_service = transcription_service.gemma_service
-    original_fallback = gemma_service._deterministic_transcription_fallback
-
-    def fallback_marker(audio_data: bytes) -> str:
-        gemma_service._transcription_source = "fallback"
-        return original_fallback(audio_data)
-
-    gemma_service._deterministic_transcription_fallback = fallback_marker
-
     mime_type = "audio/m4a"
     audio_bytes = AUDIO_FILE.read_bytes()
-    fallback_placeholder = original_fallback(b"")
+    fallback_placeholder = transcription_service.gemma_service._deterministic_transcription_fallback(b"")
 
     print(f"Processing audio file: {AUDIO_FILE}")
-    transcripts = await transcription_service.transcribe_uploaded_audio(
+    transcripts, transcription_source = await transcription_service.transcribe_uploaded_audio(
         audio_bytes, mime_type, split_by_markers=True
     )
-
-    transcription_source = getattr(gemma_service, "_transcription_source", None)
-    transcription_source = transcription_source or "model"
 
     if not isinstance(transcripts, list):
         transcripts = [str(transcripts)]
@@ -183,7 +171,7 @@ async def main() -> None:
         )
 
     is_placeholder_fallback = (
-        transcription_source == "fallback"
+        transcription_source == "deterministic_fallback"
         and total_segments_detected == 1
         and transcripts[0].strip() == fallback_placeholder.strip()
     )

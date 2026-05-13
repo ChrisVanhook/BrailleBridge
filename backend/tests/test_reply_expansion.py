@@ -15,11 +15,12 @@ def conversation_cases():
 async def test_reply_expansion(reply_service, conversation_cases):
     """Test reply expansion against fixture cases."""
     for case in conversation_cases:
-        result = await reply_service.expand_reply(case["input"], case["style"])
+        result, source = await reply_service.expand_reply(case["input"], case["style"])
 
         # Check that result is not empty
         assert result
         assert isinstance(result, str)
+        assert source
 
         # Check expected content is present
         for expected in case["expected_contains"]:
@@ -29,15 +30,19 @@ async def test_reply_expansion(reply_service, conversation_cases):
 async def test_reply_expansion_basic(reply_service):
     """Test basic reply expansion functionality."""
     # Test simple expansions
-    result = await reply_service.expand_reply("yes")
+    result, source = await reply_service.expand_reply("yes")
     assert "Yes" in result
+    assert source
 
-    result = await reply_service.expand_reply("no")
+    result, source = await reply_service.expand_reply("no")
     assert "No" in result
+    assert source
 
-    result = await reply_service.expand_reply("thank you")
+    result, source = await reply_service.expand_reply("thank you")
     assert "Thank you" in result
+    assert source
 
     # Test that longer inputs get processed
-    result = await reply_service.expand_reply("i will be late")
+    result, source = await reply_service.expand_reply("i will be late")
     assert result  # Should not be empty
+    assert source

@@ -60,6 +60,7 @@ class ReplyExpandRequest(BaseModel):
 class ReplyExpandResponse(BaseModel):
     input_text: str
     expanded_text: str
+    reply_source: str
     tts_ready: bool = True
 
 class EntityExtraction(BaseModel):
@@ -95,12 +96,14 @@ class Metrics(BaseModel):
     compression_ratio: float
     entity_preservation_rate: float
     tone_displayed: bool
+    transcription_source: Optional[str] = None
 
 class UnifiedPipelineResponse(BaseModel):
     input_type: str  # live_audio, uploaded_audio, dev_text
     raw_text: str
     summary: str
     summary_source: str  # gemma, gemini_fallback, deterministic_fallback
+    transcription_source: Optional[str] = None
     entities: EntityExtraction
     tone: ToneClassification
     speaker: SpeakerIdentification

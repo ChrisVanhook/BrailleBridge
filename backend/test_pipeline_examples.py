@@ -4,22 +4,35 @@ Test script to demonstrate pipeline examples for manual review.
 """
 import asyncio
 import time
-from app.services.transcription_service import TranscriptionService
+import pytest
 from app.services.summarization_service import SummarizationService
 from app.services.tone_service import ToneService
 from app.utils.text_normalization import extract_entities
 from app.utils.display_rendering import render_display_output
 from app.utils.metrics import calculate_metrics
-from app.models.schemas import UnifiedPipelineResponse
 
-async def test_pipeline_example(transcript: str, example_name: str):
+TEST_CASES = [
+    (
+        "NEUTRAL - Appointment Confirmation",
+        "Your appointment with Dr. Lee is scheduled for Monday at 3 PM in Room 214. Please bring your insurance card.",
+    ),
+    (
+        "URGENT - Medical Emergency",
+        "This is urgent. The patient in room 305 is having chest pains and needs immediate attention. Call the cardiac team now.",
+    ),
+    (
+        "UNCERTAIN - Schedule Conflict",
+        "I'm not sure about the meeting time. The calendar shows 2 PM but I think it might have changed. Can you confirm?",
+    ),
+]
+
+async def run_pipeline_example(transcript: str, example_name: str):
     """Test a single pipeline example."""
     print(f"\n{'='*60}")
     print(f"PIPELINE EXAMPLE: {example_name}")
     print(f"{'='*60}")
 
     # Initialize services
-    transcription_service = TranscriptionService()
     summarization_service = SummarizationService()
     tone_service = ToneService()
 
@@ -97,29 +110,19 @@ async def test_pipeline_example(transcript: str, example_name: str):
     print(f"   Entity preservation rate: {metrics.entity_preservation_rate}")
     print()
 
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("example_name,transcript", TEST_CASES)
+async def test_pipeline_example(example_name: str, transcript: str):
+    await run_pipeline_example(transcript, example_name)
+
 async def main():
     """Run pipeline examples."""
     print("BRAILLEBRIDGE PIPELINE EXAMPLES")
     print("Demonstrating output quality for manual review")
 
-    # Test cases
-    test_cases = [
-        {
-            "name": "NEUTRAL - Appointment Confirmation",
-            "transcript": "Your appointment with Dr. Lee is scheduled for Monday at 3 PM in Room 214. Please bring your insurance card."
-        },
-        {
-            "name": "URGENT - Medical Emergency",
-            "transcript": "This is urgent. The patient in room 305 is having chest pains and needs immediate attention. Call the cardiac team now."
-        },
-        {
-            "name": "UNCERTAIN - Schedule Conflict",
-            "transcript": "I'm not sure about the meeting time. The calendar shows 2 PM but I think it might have changed. Can you confirm?"
-        }
-    ]
-
-    for case in test_cases:
-        await test_pipeline_example(case["transcript"], case["name"])
+    for name, transcript in TEST_CASES:
+        await run_pipeline_example(transcript, name)
 
 if __name__ == "__main__":
     asyncio.run(main())
