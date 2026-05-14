@@ -89,15 +89,20 @@ export async function uploadAudioEvaluation(file) {
   return await response.json();
 }
 
-export async function expandReply(inputText) {
+export async function expandReply(inputText, context = null) {
+  const body = {
+    input_text: inputText,
+    style: 'spoken_conversation',
+    preserve_entities: true
+  };
+  if (context) {
+    body.context = context;
+  }
+
   const response = await fetch(`${API_BASE}/api/reply/expand`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      input_text: inputText,
-      style: 'spoken_conversation',
-      preserve_entities: true
-    })
+    body: JSON.stringify(body)
   });
 
   if (!response.ok) {

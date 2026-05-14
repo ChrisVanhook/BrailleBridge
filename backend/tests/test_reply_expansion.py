@@ -1,5 +1,6 @@
 import pytest
 import json
+from pathlib import Path
 from app.services.reply_service import ReplyService
 
 @pytest.fixture
@@ -8,7 +9,8 @@ def reply_service():
 
 @pytest.fixture
 def conversation_cases():
-    with open("tests/fixtures/conversation_cases.json", "r") as f:
+    fixture_path = Path(__file__).parent / "fixtures" / "conversation_cases.json"
+    with fixture_path.open("r") as f:
         return json.load(f)
 
 @pytest.mark.asyncio
@@ -46,3 +48,39 @@ async def test_reply_expansion_basic(reply_service):
     result, source = await reply_service.expand_reply("i will be late")
     assert result  # Should not be empty
     assert source
+
+@pytest.mark.asyncio
+async def test_reply_expansion_accepts_context(reply_service, monkeypatch):
+    """Reply expansion should pass compact context through to the model prompt."""
+    captured = {}
+
+    class FakeResponse:
+        text = "Got it. I will arrive 15 minutes early and call if I am running late."
+
+    monkeypatch.setattr(reply_service.gemma_service, "_ensure_client", lambda: True)
+
+    async def fake_generate_content(model, contents):
+        captured["prompt"] = contents
+        return FakeResponse()
+
+    monkeypatch.setattr(reply_service.gemma_service, "_run_sdk_generate_content", fake_generate_content)
+
+    result, source = await reply_service.expand_reply(
+        "got it. arrive 15 early + call if late",
+        context={
+            "recent_incoming": "Please arrive 15 minutes early. Call me if you are running late.",
+            "recent_braille_output": "Arrive 15 minutes early. Call if late.",
+            "recent_entries": [
+                {
+                    "type": "braille_output",
+                    "text": "Arrive 15 minutes early. Call if late.",
+                }
+            ],
+        },
+    )
+
+    assert result == "Got it. I will arrive 15 minutes early and call if I am running late."
+    assert source == "gemini"
+    assert "recent_incoming" in captured["prompt"]
+    assert "The shorthand reply is authored by the deafblind user." in captured["prompt"]
+    assert "Do not convert the reply into instructions directed at the user." in captured["prompt"]

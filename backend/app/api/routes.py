@@ -204,7 +204,7 @@ async def expand_reply(request: ReplyExpandRequest):
     try:
         service = get_reply_service()
         expanded_text, reply_source = await service.expand_reply(
-            request.input_text, request.style, request.preserve_entities
+            request.input_text, request.style, request.preserve_entities, request.context
         )
         print(f"DEBUG: reply_source = {reply_source}")
         return ReplyExpandResponse(
