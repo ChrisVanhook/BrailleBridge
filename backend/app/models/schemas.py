@@ -56,6 +56,7 @@ class ReplyExpandRequest(BaseModel):
     input_text: str
     style: str = "spoken_conversation"
     preserve_entities: bool = True
+    context: Optional[Dict[str, Any]] = None  # Recent conversation context for reply expansion
 
 class ReplyExpandResponse(BaseModel):
     input_text: str

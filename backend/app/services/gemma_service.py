@@ -1,7 +1,7 @@
 import os
 import json
 import asyncio
-from typing import Dict, Any, Tuple, Union
+from typing import Dict, Any, Tuple, Union, Optional
 
 DEFAULT_SUMMARY_MODEL = "gemini-1.5-flash"
 DEFAULT_TRANSCRIPTION_MODEL = "gemini-1.5-flash"
@@ -291,6 +291,7 @@ Text: {text}"""
         text: str,
         style: str = "spoken_conversation",
         preserve_entities: bool = True,
+        context: Optional[Dict[str, Any]] = None,
     ) -> Tuple[str, str]:
         """Expand reply text using the Gemini SDK or deterministic fallback."""
         if not self._ensure_client():
@@ -303,9 +304,17 @@ Text: {text}"""
             if preserve_entities
             else "Keep the same meaning."
         )
+        context_block = self._build_reply_context_block(context)
         prompt = f"""Expand this abbreviated plaintext reply into natural spoken conversation.
 
 Style: {style}
+{context_block}
+Important:
+- The shorthand reply is authored by the deafblind user.
+- It is a response to the most recent incoming message.
+- Use first person for the user's commitments/actions.
+- Do not convert the reply into instructions directed at the user.
+- Preserve names, dates, times, room numbers, phone numbers, and locations.
 {entity_instruction}
 Return only the expanded reply text.
 
@@ -335,6 +344,40 @@ Reply: {text}"""
 
         print("GemmaService: reply_expansion_source=deterministic_fallback")
         return self._deterministic_reply_expansion_fallback(text), "deterministic_fallback"
+
+    def _build_reply_context_block(self, context: Optional[Dict[str, Any]]) -> str:
+        """Build a compact optional context block for reply expansion."""
+        if not context:
+            return ""
+
+        lines = ["Recent context:"]
+        recent_incoming = str(context.get("recent_incoming") or "").strip()
+        recent_braille_output = str(context.get("recent_braille_output") or "").strip()
+        recent_entries = context.get("recent_entries")
+
+        if recent_incoming:
+            lines.append(f"recent_incoming: {recent_incoming}")
+        if recent_braille_output:
+            lines.append(f"recent_braille_output: {recent_braille_output}")
+        if isinstance(recent_entries, list) and recent_entries:
+            compact_entries = []
+            for entry in recent_entries[:4]:
+                if not isinstance(entry, dict):
+                    continue
+                entry_type = str(entry.get("type") or "entry").strip()
+                entry_text = str(entry.get("text") or "").strip()
+                typed_reply = str(entry.get("typed_reply") or "").strip()
+                if not entry_text and not typed_reply:
+                    continue
+                if typed_reply:
+                    compact_entries.append(f"- {entry_type}: {entry_text} (typed: {typed_reply})")
+                else:
+                    compact_entries.append(f"- {entry_type}: {entry_text}")
+            if compact_entries:
+                lines.append("recent_entries:")
+                lines.extend(compact_entries)
+
+        return "\n".join(lines) + "\n" if len(lines) > 1 else ""
 
     def _deterministic_transcription_fallback(self, audio_data: bytes) -> str:
         """Deterministic fallback for transcription when APIs unavailable."""

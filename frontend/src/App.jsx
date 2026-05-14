@@ -1,74 +1,72 @@
-import { useState, useRef, useEffect } from 'react';
+﻿import { useState, useRef, useEffect, useCallback } from 'react';
 import './App.css';
 import * as api from './api.js';
 
-const getDisplayMode = ({ fullContext, speakerEnabled, toneEnabled }) => {
-  if (fullContext) return 'full_context';
-  if (speakerEnabled) return 'speaker';
-  if (toneEnabled) return 'tone';
-  return 'default';
+const LOCAL_STORAGE_KEY = 'braille_saved_conversations';
+const ROLLING_CONTEXT_LIMIT = 4;
+
+const compactContextText = (text, maxLength = 700) => {
+  const normalized = (text || '').replace(/\s+/g, ' ').trim();
+  if (normalized.length <= maxLength) return normalized;
+  return `${normalized.slice(0, maxLength).trim()}...`;
 };
 
-const makeSegment = (result, index, modeOptions) => {
-  const displayMode = getDisplayMode(modeOptions);
-  const displayModes = result.display_modes || {};
-  const routedText =
-    displayModes[displayMode] ||
-    result.screen_reader_output ||
-    displayModes.default ||
-    result.summary ||
-    '';
+const buildReplyContext = (entries) => {
+  const recentEntries = entries.slice(-ROLLING_CONTEXT_LIMIT).map((entry) => ({
+    type: entry.type,
+    text: compactContextText(entry.text, 500),
+    ...(entry.typed_reply ? { typed_reply: compactContextText(entry.typed_reply, 200) } : {})
+  }));
+  const incomingEntries = entries.filter((entry) => entry.type === 'braille_output').slice(-2);
+
+  if (recentEntries.length === 0 && incomingEntries.length === 0) {
+    return null;
+  }
+
   return {
-    id: `${result.input_type || 'segment'}-${result.sequence_id ?? index}-${Date.now()}`,
-    sequenceId: result.sequence_id ?? index,
-    transcript: result.raw_text || result.transcript || '',
-    screenReaderOutput: routedText,
-    simulatedDisplay: routedText,
-    metrics: result.metrics || {}
+    recent_incoming: compactContextText(
+      incomingEntries.map((entry) => entry.raw_transcript || entry.text).filter(Boolean).join('\n\n')
+    ),
+    recent_braille_output: compactContextText(
+      incomingEntries.map((entry) => entry.text).filter(Boolean).join('\n\n')
+    ),
+    recent_entries: recentEntries
   };
 };
 
-const sortSegments = (segments) => (
-  [...segments].sort((a, b) => a.sequenceId - b.sequenceId)
-);
-
-function SegmentList({ segments, emptyText, field, className }) {
-  return (
-    <div className={className}>
-      {segments.length === 0 ? (
-        emptyText
-      ) : (
-        segments.map((segment) => (
-          <div className="segment" key={segment.id}>
-            <p>{segment[field] || emptyText}</p>
-          </div>
-        ))
-      )}
-    </div>
-  );
-}
+const formatDateId = (date) => {
+  const pad = (value) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}_${pad(date.getMonth() + 1)}_${pad(date.getDate())}_${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
+};
 
 function App() {
-  const [conversationId, setConversationId] = useState(null);
-  const [isStreaming, setIsStreaming] = useState(false);
-  const [transcriptSegments, setTranscriptSegments] = useState([]);
-  const [screenReaderSegments, setScreenReaderSegments] = useState([]);
-  const [displaySegments, setDisplaySegments] = useState([]);
-  const [metrics, setMetrics] = useState({});
+  const [backendConnected, setBackendConnected] = useState(null);
+  const [isLoggingActive, setIsLoggingActive] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [currentConversation, setCurrentConversation] = useState(null);
+  const [savedConversations, setSavedConversations] = useState([]);
+  const [rollingContext, setRollingContext] = useState([]);
+  const [replayMode, setReplayMode] = useState(false);
+  const [replayConversation, setReplayConversation] = useState(null);
+  const [replayIndex, setReplayIndex] = useState(-1);
+  const [brailleOutput, setBrailleOutput] = useState('');
+  const [spokenReplyOutput, setSpokenReplyOutput] = useState('');
+  const [replyInput, setReplyInput] = useState('');
+  const [replySource, setReplySource] = useState('');
+  const [loadingMessage, setLoadingMessage] = useState('');
+  const [isProcessingAudio, setIsProcessingAudio] = useState(false);
+  const [isProcessingReply, setIsProcessingReply] = useState(false);
   const [toneEnabled, setToneEnabled] = useState(true);
   const [speakerEnabled, setSpeakerEnabled] = useState(false);
-  const [compactSummary, setCompactSummary] = useState(false);
-  const [fullContext, setFullContext] = useState(false);
-  const [logEnabled, setLogEnabled] = useState(false);
-  const [replyInput, setReplyInput] = useState('');
-  const [expandedReply, setExpandedReply] = useState('');
-  const [replySource, setReplySource] = useState('');
-  const [uploadDebug, setUploadDebug] = useState({});
+  const [summarizationEnabled, setSummarizationEnabled] = useState(true);
+  const [compactBrailleMode, setCompactBrailleMode] = useState(false);
+  const [verboseExpansion, setVerboseExpansion] = useState(false);
   const [error, setError] = useState('');
-  const [backendConnected, setBackendConnected] = useState(null);
+  const [brailleSource, setBrailleSource] = useState('');
+  const [brailleMode, setBrailleMode] = useState('Summarized');
   const mediaRecorderRef = useRef(null);
   const streamRef = useRef(null);
-  const sequenceRef = useRef(0);
+  const audioChunksRef = useRef([]);
 
   const checkBackendStatus = async () => {
     const result = await api.healthCheck();
@@ -78,382 +76,523 @@ function App() {
     }
   };
 
-  const handleError = (message) => {
+  const loadSavedConversations = () => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEY) || '[]');
+      setSavedConversations(Array.isArray(saved) ? saved : []);
+    } catch {
+      setSavedConversations([]);
+    }
+  };
+
+  const persistSavedConversations = (conversations) => {
+    setSavedConversations(conversations);
+    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(conversations));
+  };
+
+  const handleError = useCallback((message) => {
     setError(message);
     setTimeout(() => setError(''), 5000);
+  }, []);
+
+  const createConversation = () => {
+    const now = new Date();
+    const conversation = {
+      convo_id: `convo_${formatDateId(now)}`,
+      created_at: now.toISOString(),
+      entries: []
+    };
+    setCurrentConversation(conversation);
+    setIsLoggingActive(true);
+    setReplayMode(false);
+    setReplayConversation(null);
+    setReplayIndex(-1);
+    setBrailleOutput('');
+    setSpokenReplyOutput('');
+    setReplySource('');
+    setBrailleSource('');
+    setBrailleMode(summarizationEnabled ? 'Summarized' : 'Full');
   };
 
-  const resetConversationOutput = () => {
-    setTranscriptSegments([]);
-    setScreenReaderSegments([]);
-    setDisplaySegments([]);
-    setMetrics({});
-    setUploadDebug({});
+  const appendConversationEntry = useCallback((type, text, source, metadata = {}) => {
+    if (!isLoggingActive) return;
+    setCurrentConversation((prev) => {
+      if (!prev) return prev;
+      const nextEntry = {
+        id: prev.entries.length + 1,
+        type,
+        text,
+        source: source || 'unknown',
+        timestamp: new Date().toISOString(),
+        ...metadata  // Spread additional metadata fields like raw_transcript, typed_reply
+      };
+      return { ...prev, entries: [...prev.entries, nextEntry] };
+    });
+  }, [isLoggingActive]);
+
+  const saveConversation = useCallback(() => {
+    if (!currentConversation || currentConversation.entries.length === 0) {
+      handleError('No conversation entries to save.');
+      return;
+    }
+
+    setLoadingMessage('Saving conversation...');
+    const existingIndex = savedConversations.findIndex((c) => c.convo_id === currentConversation.convo_id);
+    const updated = existingIndex >= 0
+      ? savedConversations.map((c) => c.convo_id === currentConversation.convo_id ? currentConversation : c)
+      : [currentConversation, ...savedConversations];
+
+    persistSavedConversations(updated);
+    setTimeout(() => setLoadingMessage(''), 500);
+  }, [currentConversation, savedConversations, handleError]);
+
+  const selectConversation = (convoId) => {
+    const selected = savedConversations.find((c) => c.convo_id === convoId);
+    if (!selected) return;
+    setReplayConversation(selected);
+    setReplayIndex(0);
+    setReplayMode(true);
     setError('');
-    sequenceRef.current = 0;
   };
 
-  const startConversation = async () => {
-    try {
-      const data = await api.startConversation({
-        summarize: true,
-        summary_mode: compactSummary ? 'compact' : 'balanced',
-        tone_enabled: toneEnabled,
-        speaker_enabled: speakerEnabled,
-        log_conversation: logEnabled,
-        tone_confidence_threshold: 0.65
-      });
-      setConversationId(data.conversation_id);
-      resetConversationOutput();
-      return data.conversation_id;
-    } catch {
-      handleError('Failed to start conversation');
+  const exitReplayMode = () => {
+    setReplayMode(false);
+    setReplayConversation(null);
+    setReplayIndex(-1);
+  };
+
+  const getReplayEntry = () => {
+    if (!replayConversation || replayIndex < 0 || replayIndex >= replayConversation.entries.length) {
       return null;
     }
+    return replayConversation.entries[replayIndex];
   };
 
-  const appendSegment = (segment) => {
-    setTranscriptSegments(prev => sortSegments([...prev, segment]));
-    setScreenReaderSegments(prev => sortSegments([...prev, segment]));
-    setDisplaySegments(prev => sortSegments([...prev, segment]));
-  };
-
-  const setAllSegments = (segments) => {
-    const sortedSegments = sortSegments(segments);
-    setTranscriptSegments(sortedSegments);
-    setScreenReaderSegments(sortedSegments);
-    setDisplaySegments(sortedSegments);
-  };
-
-  const startStreaming = async () => {
-    const activeConversationId = conversationId || await startConversation();
-    if (!activeConversationId) return;
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      streamRef.current = stream;
-      const mediaRecorder = new MediaRecorder(stream);
-      mediaRecorderRef.current = mediaRecorder;
-
-      mediaRecorder.ondataavailable = async (event) => {
-        if (event.data.size > 0) {
-          const sequenceId = sequenceRef.current;
-          sequenceRef.current += 1;
-
-          try {
-            const data = await api.uploadAudioChunk(activeConversationId, event.data, true, sequenceId);
-            if (data.pipeline_result) {
-              const segment = makeSegment(
-                { ...data.pipeline_result, sequence_id: data.sequence_id ?? sequenceId },
-                sequenceId,
-                { fullContext, speakerEnabled, toneEnabled }
-              );
-              appendSegment(segment);
-              setMetrics(segment.metrics);
-            }
-          } catch {
-            handleError('Failed to process audio chunk');
-          }
-        }
-      };
-
-      mediaRecorder.start(1000); // Record in 1-second chunks
-      setIsStreaming(true);
-    } catch {
-      handleError('Failed to start audio recording');
-    }
-  };
-
-  const stopStreaming = async () => {
-    setIsStreaming(false);
-    if (mediaRecorderRef.current) {
-      mediaRecorderRef.current.stop();
-    }
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach(track => track.stop());
+  const processAudioResponse = useCallback((data) => {
+    const results = data.evaluation_results || data.results || data.segments || [];
+    if (results.length === 0) {
+      throw new Error('Audio processing returned no segments.');
     }
 
-    if (conversationId) {
-      try {
-        await api.stopConversation(conversationId);
-      } catch {
-        handleError('Failed to stop conversation');
-      } finally {
-        setConversationId(null);
+    const segmentTexts = results.map((result) => {
+      if (summarizationEnabled) {
+        return result.summary || result.raw_text || result.transcript || '';
       }
-    }
-  };
+      return result.raw_text || result.transcript || result.summary || '';
+    });
 
-  const uploadAudio = async (file) => {
+    // Extract raw transcripts for context/debugging
+    const rawTranscripts = results.map((result) => result.raw_text || result.transcript || '');
+    const rawTranscriptFull = rawTranscripts.join('\n\n').trim();
+
+    const compactText = (text) => {
+      const normalized = text.replace(/\s+/g, ' ').trim();
+      return compactBrailleMode && normalized.length > 320 ? `${normalized.slice(0, 320).trim()}…` : normalized;
+    };
+
+    const joinedText = compactText(segmentTexts.join('\n\n').trim());
+    const transcriptionSource = results[0]?.metrics?.transcription_source || results[0]?.transcription_source || 'unknown';
+
+    setBrailleOutput(joinedText);
+    setBrailleSource(transcriptionSource);
+    setBrailleMode(summarizationEnabled ? 'Summarized' : 'Full');
+
+    // Update rolling context for reply expansion (independent of logging)
+    setRollingContext((prev) => {
+      const newEntry = {
+        type: 'braille_output',
+        text: joinedText,
+        raw_transcript: rawTranscriptFull
+      };
+      const updated = [...prev, newEntry];
+      return updated.slice(-ROLLING_CONTEXT_LIMIT);
+    });
+
+    if (currentConversation) {
+      appendConversationEntry('braille_output', joinedText, transcriptionSource, {
+        raw_transcript: rawTranscriptFull
+      });
+    }
+  }, [summarizationEnabled, compactBrailleMode, currentConversation, appendConversationEntry]);
+
+  const uploadAudio = useCallback(async (file) => {
+    setIsProcessingAudio(true);
+    setLoadingMessage('Uploading audio...');
+
     try {
       const data = await api.uploadAudioEvaluation(file);
+      processAudioResponse(data);
+    } catch (err) {
+      handleError(`Failed to upload audio: ${err.message}`);
+    } finally {
+      setIsProcessingAudio(false);
+      setLoadingMessage('');
+    }
+  }, [handleError, processAudioResponse]);
 
-      // Normalize response - backend returns evaluation_results array
-      const results = data.evaluation_results || data.results || data.segments || [];
-      const segmentCount = results.length;
+  const expandReply = useCallback(async () => {
+    if (!replyInput.trim()) {
+      handleError('Please type a reply before expanding.');
+      return;
+    }
 
-      if (segmentCount > 0) {
-        const segments = results.map((result, index) => makeSegment(
-          { ...result, sequence_id: index },
-          index,
-          { fullContext, speakerEnabled, toneEnabled }
-        ));
-        const tone = results.map(r => r.tone ? `${r.tone.label} (${r.tone.confidence?.toFixed(2) || 'N/A'})` : 'N/A').join(', ');
+    setIsProcessingReply(true);
+    setLoadingMessage('Expanding reply...');
 
-        // Get sources from first segment (assuming all segments use same sources)
-        const transcriptionSource = results[0]?.metrics?.transcription_source || results[0]?.transcription_source || 'unknown';
-        const summarySource = results[0]?.summary_source || 'unknown';
+    try {
+      const context = buildReplyContext(rollingContext);
 
-        // Aggregate metrics
-        const avgLatency = results.reduce((sum, r) => sum + (r.metrics?.latency_ms || 0), 0) / segmentCount;
-        const avgCompression = results.reduce((sum, r) => sum + (r.metrics?.compression_ratio || 0), 0) / segmentCount;
+      const data = await api.expandReply(replyInput, context);
+      setSpokenReplyOutput(data.expanded_text);
+      setReplySource(data.reply_source || 'unknown');
+      setRollingContext((prev) => {
+        const updated = [
+          ...prev,
+          {
+            type: 'spoken_reply',
+            text: data.expanded_text,
+            typed_reply: replyInput
+          }
+        ];
+        return updated.slice(-ROLLING_CONTEXT_LIMIT);
+      });
 
-        setAllSegments(segments);
-        setMetrics({
-          total_segments: segmentCount,
-          average_latency_ms: avgLatency,
-          average_compression_ratio: avgCompression,
-          transcription_source: transcriptionSource,
-          summary_source: summarySource,
-          tone_summary: tone
-        });
-
-        // Set debug info
-        setUploadDebug({
-          endpoint: '/api/process/uploaded-audio?split_by_numbered_markers=true',
-          response_status: 200,
-          segment_count: segmentCount,
-          transcription_source: transcriptionSource,
-          summary_source: summarySource
-        });
-      } else {
-        setUploadDebug({
-          endpoint: '/api/process/uploaded-audio?split_by_numbered_markers=true',
-          response_status: 200,
-          segment_count: 0,
-          transcription_source: 'none',
-          summary_source: 'none'
+      if (currentConversation) {
+        appendConversationEntry('spoken_reply', data.expanded_text, data.reply_source, {
+          typed_reply: replyInput
         });
       }
-    } catch (err) {
-      setUploadDebug({
-        endpoint: '/api/process/uploaded-audio?split_by_numbered_markers=true',
-        response_status: err.message.includes('Failed to upload') ? err.message.split(': ')[1] : 'error',
-        segment_count: 0,
-        transcription_source: 'error',
-        summary_source: 'error'
-      });
-      handleError('Failed to upload audio');
-    }
-  };
 
-  const expandReply = async () => {
-    try {
-      const data = await api.expandReply(replyInput);
-      setExpandedReply(data.expanded_text);
-      setReplySource(data.reply_source);
-      // Optional TTS
       if ('speechSynthesis' in window) {
         const utterance = new SpeechSynthesisUtterance(data.expanded_text);
         window.speechSynthesis.speak(utterance);
       }
-    } catch {
-      handleError('Failed to expand reply');
+    } catch (err) {
+      handleError(`Failed to expand reply: ${err.message}`);
+    } finally {
+      setIsProcessingReply(false);
+      setLoadingMessage('');
+    }
+  }, [replyInput, rollingContext, handleError, currentConversation, appendConversationEntry]);
+
+  const handleReplyKeyDown = useCallback((event) => {
+    if (event.altKey && event.key === 'Enter') {
+      event.preventDefault();
+      expandReply();
+    }
+  }, [expandReply]);
+
+  const startConversationLog = () => {
+    if (!isLoggingActive) {
+      createConversation();
     }
   };
 
-  useEffect(() => {
-    // Check backend status on mount
-    const healthCheckTask = window.setTimeout(() => {
-      checkBackendStatus();
-    }, 0);
+  const stopConversationLog = () => {
+    setIsLoggingActive(false);
+  };
 
-    // Cleanup on unmount
-    return () => {
-      window.clearTimeout(healthCheckTask);
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach(track => track.stop());
+  const startRecording = useCallback(async () => {
+    if (!backendConnected) {
+      handleError('Backend not connected. Cannot record audio.');
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+      const recorder = new MediaRecorder(stream);
+      mediaRecorderRef.current = recorder;
+      audioChunksRef.current = [];
+
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) {
+          audioChunksRef.current.push(event.data);
+        }
+      };
+
+      recorder.onstop = async () => {
+        const blob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
+        audioChunksRef.current = [];
+        if (streamRef.current) {
+          streamRef.current.getTracks().forEach((track) => track.stop());
+          streamRef.current = null;
+        }
+
+        setIsRecording(false);
+        setLoadingMessage('Transcribing...');
+
+        try {
+          await uploadAudio(blob);
+        } catch (err) {
+          handleError(`Failed to transcribe recorded audio: ${err.message}`);
+        } finally {
+          setLoadingMessage('');
+        }
+      };
+
+      recorder.start();
+      setIsRecording(true);
+      setLoadingMessage('Recording...');
+    } catch (err) {
+      handleError(`Failed to start recording: ${err.message}`);
+    }
+  }, [backendConnected, handleError, uploadAudio]);
+
+  const stopRecording = useCallback(() => {
+    if (mediaRecorderRef.current && isRecording) {
+      mediaRecorderRef.current.stop();
+    }
+  }, [isRecording]);
+
+  const loadSavedConversationsOptions = () => savedConversations.map((conversation) => (
+    <option key={conversation.convo_id} value={conversation.convo_id}>
+      {conversation.convo_id} ({conversation.entries.length} entries)
+    </option>
+  ));
+
+  const currentReplayEntry = getReplayEntry();
+  const replayStatus = replayMode && replayConversation
+    ? `Replay mode: ${replayConversation.convo_id} — entry ${replayIndex + 1} of ${replayConversation.entries.length}`
+    : '';
+
+  useEffect(() => {
+    const initialize = async () => {
+      await checkBackendStatus();
+      loadSavedConversations();
+    };
+    initialize();
+
+    const handleShortcut = (event) => {
+      if (!event.altKey || event.ctrlKey || event.metaKey) return;
+      const key = event.key.toLowerCase();
+
+      if (key === 'r') {
+        event.preventDefault();
+        if (isRecording) {
+          stopRecording();
+        } else {
+          startRecording();
+        }
+      }
+
+      if (key === 's') {
+        event.preventDefault();
+        saveConversation();
+      }
+
+      if (key === 'n' && replayMode) {
+        event.preventDefault();
+        setReplayIndex((idx) => Math.min((replayConversation?.entries.length || 1) - 1, idx + 1));
+      }
+
+      if (key === 'p' && replayMode) {
+        event.preventDefault();
+        setReplayIndex((idx) => Math.max(0, idx - 1));
       }
     };
-  }, []);
 
-  const runDemo = () => {
-    // Mock demo data
-    setAllSegments([
-      {
-        id: 'demo-1',
-        sequenceId: 0,
-        transcript: 'Hello, I need to schedule a doctor\'s appointment for next Tuesday at 2 PM. Can you help me with that?',
-        screenReaderOutput: 'URG: Doctor appointment requested for Tuesday 2 PM - needs scheduling assistance',
-        simulatedDisplay: 'URG: Doctor appointment requested for Tuesday 2 PM - needs scheduling assistance',
-        metrics: {}
+    window.addEventListener('keydown', handleShortcut);
+    return () => {
+      window.removeEventListener('keydown', handleShortcut);
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((track) => track.stop());
       }
-    ]);
-    setMetrics({
-      latency_ms: 150,
-      compression_ratio: 2.3,
-      entity_preservation_rate: 0.85,
-      transcription_source: 'demo',
-      summary_source: 'demo'
-    });
-    setError('');
-  };
+    };
+  }, [isRecording, replayMode, replayConversation, backendConnected, isLoggingActive, isProcessingAudio, isProcessingReply, saveConversation, startRecording, stopRecording]);
 
   return (
     <div className="app">
-      <header>
-        <h1>BrailleBridge Demo</h1>
-        <p>Conversational accessibility middleware for refreshable braille workflows</p>
-        <div className="backend-status">
-          Backend Status: <span className={backendConnected ? 'connected' : 'disconnected'}>
-            {backendConnected === null ? 'Checking...' : (backendConnected ? 'Connected' : 'Not Connected')}
-          </span>
+      <header className="page-header">
+        <div>
+          <p className="eyebrow">BrailleBridge</p>
+          <h1>Assistive Communication</h1>
+        </div>
+        <div className="status-strip" aria-label="Application status">
+          <div className={`status-pill ${backendConnected ? 'status-ok' : 'status-warn'}`}>
+            {backendConnected === null ? 'Checking backend…' : backendConnected ? 'Backend connected' : 'Backend unavailable'}
+          </div>
+          {isLoggingActive && <div className="status-pill status-active">Conversation logging: active</div>}
+          {!isLoggingActive && currentConversation && <div className="status-pill status-paused">Conversation logging: stopped</div>}
+          {!currentConversation && <div className="status-pill status-inactive">No active conversation log</div>}
+          {isRecording && <div className="status-pill status-recording">Recording</div>}
         </div>
       </header>
 
-      {error && <div className="error" role="alert">{error}</div>}
+      {error && <div className="message-bar error" role="alert">{error}</div>}
+      {loadingMessage && <div className="message-bar loading" role="status">{loadingMessage}</div>}
+      {replayMode && replayStatus && <div className="message-bar replay" role="status">{replayStatus}</div>}
 
-      <section className="panel" aria-labelledby="controls-heading">
-        <h2 id="controls-heading">Conversation Controls</h2>
-        <button onClick={startStreaming} disabled={isStreaming || !backendConnected} aria-label="Begin audio streaming">
-          Begin Streaming
-        </button>
-        <button onClick={stopStreaming} disabled={!isStreaming} aria-label="Stop audio streaming">
-          Stop Streaming
-        </button>
-        <button onClick={runDemo} aria-label="Run demo with mock data">
-          Run Demo
-        </button>
-        <label>
-          <input
-            type="checkbox"
-            checked={logEnabled}
-            onChange={(e) => setLogEnabled(e.target.checked)}
-          />
-          Enable Conversation Logging
-        </label>
-        <input
-          type="file"
-          accept="audio/*"
-          disabled={!backendConnected}
-          onChange={(e) => e.target.files[0] && uploadAudio(e.target.files[0])}
-          aria-label="Upload evaluation audio file"
-        />
-      </section>
+      <main>
+        <div className="main-grid">
+          <section className="panel card" aria-labelledby="braille-heading">
+            <div className="panel-title-row">
+              <div>
+                <p className="panel-eyebrow">Incoming conversation</p>
+                <h2 id="braille-heading">Braille Reader</h2>
+              </div>
+              <div className="badge-group">
+                <span className="badge">{brailleMode}</span>
+                {brailleSource && <span className="badge">Source: {brailleSource}</span>}
+              </div>
+            </div>
+            <div className="output-window" aria-live="polite" tabIndex={0}>
+              {replayMode
+                ? currentReplayEntry?.type === 'braille_output'
+                  ? currentReplayEntry.text
+                  : 'No braille output for this replay entry.'
+                : brailleOutput || 'Upload or record one audio file to populate the Braille Reader.'}
+            </div>
+          </section>
 
-      <section className="panel" aria-labelledby="transcript-heading">
-        <h2 id="transcript-heading">Live Transcript</h2>
-        <div aria-live="polite">
-          <SegmentList
-            segments={transcriptSegments}
-            emptyText="No transcript yet"
-            field="transcript"
-            className="transcript"
-          />
+          <section className="panel card" aria-labelledby="spoken-heading">
+            <div className="panel-title-row">
+              <div>
+                <p className="panel-eyebrow">Outgoing shorthand</p>
+                <h2 id="spoken-heading">Voice Output</h2>
+              </div>
+              <div className="badge-group">
+                {verboseExpansion && <span className="badge">Verbose</span>}
+                {replySource && <span className="badge">Source: {replySource}</span>}
+              </div>
+            </div>
+            <div className="output-window" aria-live="polite" tabIndex={0}>
+              {replayMode
+                ? currentReplayEntry?.type === 'spoken_reply'
+                  ? currentReplayEntry.text
+                  : 'No spoken reply for this replay entry.'
+                : spokenReplyOutput || 'Type a shorthand reply below and expand it into natural language.'}
+            </div>
+          </section>
         </div>
-      </section>
 
-      <section className="panel" aria-labelledby="screen-reader-heading">
-        <h2 id="screen-reader-heading">Screen Reader Output</h2>
-        <div aria-live="assertive" aria-atomic="false">
-          <SegmentList
-            segments={screenReaderSegments}
-            emptyText="No output yet"
-            field="screenReaderOutput"
-            className="screen-reader-output"
+        <section className="panel reply-panel" aria-labelledby="reply-heading">
+          <div className="panel-title-row">
+            <div>
+              <h2 id="reply-heading">Type Reply</h2>
+              <p className="panel-copy">Enter a brief shorthand reply for the system to expand.</p>
+            </div>
+            <p className="shortcut-note">Alt+Enter</p>
+          </div>
+          <textarea
+            className="reply-input"
+            value={replyInput}
+            onChange={(e) => setReplyInput(e.target.value)}
+            onKeyDown={handleReplyKeyDown}
+            placeholder="mtg confirmed. bringing docs"
+            aria-label="Type shorthand reply"
+            disabled={isProcessingAudio || isProcessingReply}
           />
+          <div className="reply-actions">
+            <button
+              onClick={expandReply}
+              disabled={!backendConnected || isProcessingAudio || isProcessingReply || !replyInput.trim()}
+            >
+              Expand Reply
+            </button>
+          </div>
+        </section>
+
+        <div className="control-grid">
+          <section className="panel card control-card" aria-labelledby="conversation-controls-heading">
+            <h2 id="conversation-controls-heading">Conversation Controls</h2>
+            <div className="control-buttons">
+              <button onClick={startConversationLog} disabled={isLoggingActive || isProcessingAudio || isProcessingReply}>
+                Start Conversation Log
+              </button>
+              <button onClick={stopConversationLog} disabled={!isLoggingActive || isProcessingAudio || isProcessingReply}>
+                Stop Conversation Log
+              </button>
+              <button onClick={startRecording} disabled={!backendConnected || isRecording || isProcessingAudio || isProcessingReply}>
+                Start Recording
+              </button>
+              <button onClick={stopRecording} disabled={!isRecording}>
+                Stop Recording
+              </button>
+              <button onClick={saveConversation} disabled={!currentConversation || currentConversation.entries.length === 0 || isProcessingAudio || isProcessingReply}>
+                Save Conversation
+              </button>
+            </div>
+            <p className="panel-copy">Capture one recording segment per request. Generated text is logged, not audio.</p>
+          </section>
+
+          <section className="panel card control-card" aria-labelledby="options-heading">
+            <h2 id="options-heading">Accessibility & Options</h2>
+            <div className="option-list">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={summarizationEnabled}
+                  onChange={(e) => setSummarizationEnabled(e.target.checked)}
+                />
+                Summarize Incoming Speech
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={toneEnabled}
+                  onChange={(e) => setToneEnabled(e.target.checked)}
+                />
+                Tone Detection
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={speakerEnabled}
+                  onChange={(e) => setSpeakerEnabled(e.target.checked)}
+                />
+                Speaker Identification
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={verboseExpansion}
+                  onChange={(e) => setVerboseExpansion(e.target.checked)}
+                />
+                Verbose Expansion
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={compactBrailleMode}
+                  onChange={(e) => setCompactBrailleMode(e.target.checked)}
+                />
+                Compact Braille Mode
+              </label>
+            </div>
+            <div className="file-upload">
+              <label className="file-label">
+                Upload one audio file
+                <input
+                  type="file"
+                  accept="audio/*"
+                  disabled={!backendConnected || isProcessingAudio || isProcessingReply}
+                  onChange={(e) => e.target.files[0] && uploadAudio(e.target.files[0])}
+                />
+              </label>
+            </div>
+          </section>
         </div>
-      </section>
 
-      <section className="panel" aria-labelledby="toggles-heading">
-        <h2 id="toggles-heading">Context Toggles</h2>
-        <label>
-          <input
-            type="checkbox"
-            checked={toneEnabled}
-            onChange={(e) => setToneEnabled(e.target.checked)}
-          />
-          Tone
-        </label>
-        <label>
-          <input
-            type="checkbox"
-            checked={speakerEnabled}
-            onChange={(e) => setSpeakerEnabled(e.target.checked)}
-          />
-          Speaker
-        </label>
-        <label>
-          <input
-            type="checkbox"
-            checked={compactSummary}
-            onChange={(e) => setCompactSummary(e.target.checked)}
-          />
-          Compact Summary
-        </label>
-        <label>
-          <input
-            type="checkbox"
-            checked={fullContext}
-            onChange={(e) => setFullContext(e.target.checked)}
-          />
-          Full Context
-        </label>
-      </section>
-
-      <section className="panel" aria-labelledby="simulated-heading">
-        <h2 id="simulated-heading">Simulated Display</h2>
-        <SegmentList
-          segments={displaySegments}
-          emptyText="No display output"
-          field="simulatedDisplay"
-          className="simulated-display"
-        />
-      </section>
-
-      <section className="panel" aria-labelledby="reply-heading">
-        <h2 id="reply-heading">Typed Reply</h2>
-        <textarea
-          value={replyInput}
-          onChange={(e) => setReplyInput(e.target.value)}
-          placeholder="Type your reply here"
-          aria-label="Reply input text"
-        />
-        <button onClick={expandReply} disabled={!backendConnected} aria-label="Expand reply for speech">
-          Expand Reply
-        </button>
-      </section>
-
-      <section className="panel" aria-labelledby="speech-heading">
-        <h2 id="speech-heading">Expanded Speech Output</h2>
-        <div className="expanded-reply">{expandedReply || 'No expanded reply yet'}</div>
-      </section>
-
-      <section className="panel" aria-labelledby="metrics-heading">
-        <h2 id="metrics-heading">Metrics</h2>
-        <div className="metrics">
-          <p>Total Segments: {metrics.total_segments || 'N/A'}</p>
-          <p>Latency: {metrics.latency_ms !== undefined ? metrics.latency_ms + ' ms' : 'N/A'}</p>
-          <p>Average Latency: {metrics.average_latency_ms !== undefined ? metrics.average_latency_ms.toFixed(0) + ' ms' : 'N/A'}</p>
-          <p>Compression Ratio: {metrics.compression_ratio !== undefined ? metrics.compression_ratio.toFixed(2) : 'N/A'}</p>
-          <p>Average Compression Ratio: {metrics.average_compression_ratio !== undefined ? metrics.average_compression_ratio.toFixed(2) : 'N/A'}</p>
-          <p>Entity Preservation: {metrics.entity_preservation_rate !== undefined ? metrics.entity_preservation_rate.toFixed(2) : 'N/A'}</p>
-          <p>Transcription Source: {metrics.transcription_source || 'N/A'}</p>
-          <p>Summary Source: {metrics.summary_source || 'N/A'}</p>
-          <p>Reply Expansion Source: {replySource || 'N/A'}</p>
-        </div>
-      </section>
-
-      <section className="panel" aria-labelledby="debug-heading">
-        <h2 id="debug-heading">Upload Debug</h2>
-        <div className="metrics">
-          <p>Endpoint: {uploadDebug.endpoint || 'N/A'}</p>
-          <p>Response Status: {uploadDebug.response_status || 'N/A'}</p>
-          <p>Segment Count: {uploadDebug.segment_count || 'N/A'}</p>
-          <p>Transcription Source: {uploadDebug.transcription_source || 'N/A'}</p>
-          <p>Summary Source: {uploadDebug.summary_source || 'N/A'}</p>
-        </div>
-      </section>
+        <section className="panel card replay-panel" aria-labelledby="replay-heading">
+          <div className="panel-title-row">
+            <div>
+              <h2 id="replay-heading">Saved Conversations</h2>
+              <p className="panel-copy">Select a saved session and step through its generated entries.</p>
+            </div>
+            <p className="shortcut-note">Alt+P Previous · Alt+N Next · Alt+S Save</p>
+          </div>
+          <div className="replay-controls">
+            <select onChange={(e) => selectConversation(e.target.value)} value={replayConversation?.convo_id || ''}>
+              <option value="">Select a saved conversation</option>
+              {loadSavedConversationsOptions()}
+            </select>
+            <button onClick={exitReplayMode} disabled={!replayMode}>Exit Replay</button>
+            <button onClick={() => setReplayIndex((idx) => Math.max(0, idx - 1))} disabled={!replayMode || replayIndex <= 0}>Previous</button>
+            <button onClick={() => setReplayIndex((idx) => Math.min((replayConversation?.entries.length || 1) - 1, idx + 1))} disabled={!replayMode || replayIndex >= (replayConversation?.entries.length || 1) - 1}>Next</button>
+          </div>
+        </section>
+      </main>
     </div>
   );
 }
