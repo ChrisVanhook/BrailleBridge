@@ -35,7 +35,8 @@ export async function uploadAudioEvaluation(file) {
 
 export async function uploadRecordedAudio(fileOrBlob) {
   const formData = new FormData();
-  formData.append('file', fileOrBlob);
+  const ext = fileOrBlob.type?.includes('mp4') ? 'mp4' : fileOrBlob.type?.includes('wav') ? 'wav' : 'webm';
+  formData.append('file', fileOrBlob, `recording.${ext}`);
   formData.append('split_by_numbered_markers', 'false');
 
   const response = await fetch(`${API_BASE}/api/process/uploaded-audio?split_by_numbered_markers=false`, {

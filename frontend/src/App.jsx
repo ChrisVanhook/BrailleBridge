@@ -343,6 +343,9 @@ function App() {
       };
 
       recorder.onstop = async () => {
+        // Wait one microtask tick so any final ondataavailable event fires first
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
         const durationMs = recordingStartTimeRef.current ? Date.now() - recordingStartTimeRef.current : 0;
         recordingStartTimeRef.current = null;
         if (recordingTimerRef.current) {
@@ -358,16 +361,17 @@ function App() {
           streamRef.current = null;
         }
 
-        setIsRecording(false);
         setRecordingDuration(0);
 
         if (durationMs < MIN_RECORDING_DURATION_MS || blob.size < MIN_RECORDING_BYTES) {
+          setIsRecording(false);
           handleError('Recording was too short or no audio was captured. Please try again.');
           setLoadingMessage('');
           return;
         }
 
         await uploadRecordedAudio(blob);
+        setIsRecording(false);
       };
 
       recorder.start(1000);
@@ -379,6 +383,10 @@ function App() {
         }
       }, 1000);
     } catch (err) {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((track) => track.stop());
+        streamRef.current = null;
+      }
       handleError(`Failed to start recording: ${err.message}`);
     }
   }, [backendConnected, handleError, uploadRecordedAudio]);
@@ -400,36 +408,33 @@ function App() {
     ? `Replay mode: ${replayConversation.convo_id} — entry ${replayIndex + 1} of ${replayConversation.entries.length}`
     : '';
 
-  useEffect(() => {
-    const initialize = async () => {
-      await checkBackendStatus();
-      loadSavedConversations();
-    };
-    initialize();
+  // Ref so the shortcut handler always reads the latest values without re-registering
+  const shortcutStateRef = useRef({});
+  shortcutStateRef.current = { isRecording, replayMode, replayConversation, startRecording, stopRecording, saveConversation };
 
+  useEffect(() => {
+    checkBackendStatus();
+    loadSavedConversations();
+  }, []);
+
+  useEffect(() => {
     const handleShortcut = (event) => {
       if (!event.altKey || event.ctrlKey || event.metaKey) return;
       const key = event.key.toLowerCase();
+      const { isRecording, replayMode, replayConversation, startRecording, stopRecording, saveConversation } = shortcutStateRef.current;
 
       if (key === 'r') {
         event.preventDefault();
-        if (isRecording) {
-          stopRecording();
-        } else {
-          startRecording();
-        }
+        if (isRecording) stopRecording(); else startRecording();
       }
-
       if (key === 's') {
         event.preventDefault();
         saveConversation();
       }
-
       if (key === 'n' && replayMode) {
         event.preventDefault();
         setReplayIndex((idx) => Math.min((replayConversation?.entries.length || 1) - 1, idx + 1));
       }
-
       if (key === 'p' && replayMode) {
         event.preventDefault();
         setReplayIndex((idx) => Math.max(0, idx - 1));
@@ -437,8 +442,11 @@ function App() {
     };
 
     window.addEventListener('keydown', handleShortcut);
+    return () => window.removeEventListener('keydown', handleShortcut);
+  }, []);
+
+  useEffect(() => {
     return () => {
-      window.removeEventListener('keydown', handleShortcut);
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((track) => track.stop());
       }
@@ -446,7 +454,7 @@ function App() {
         clearInterval(recordingTimerRef.current);
       }
     };
-  }, [isRecording, replayMode, replayConversation, backendConnected, isLoggingActive, isProcessingAudio, isProcessingReply, saveConversation, startRecording, stopRecording]);
+  }, []);
 
   return (
     <div className="app">
