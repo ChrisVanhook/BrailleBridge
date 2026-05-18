@@ -42,6 +42,15 @@ class TranscriptionService:
         mime_type = (mime_type or "audio/webm").lower()
         # Strip codec parameters (e.g. audio/webm;codecs=opus → audio/webm)
         mime_type = mime_type.split(";")[0].strip()
-        if mime_type in {"audio/m4a", "audio/x-m4a"}:
-            return "audio/mp4"
-        return mime_type
+        _ALIASES = {
+            "audio/mpeg":   "audio/mp3",   # MP3 files from all browsers
+            "audio/x-mp3":  "audio/mp3",
+            "audio/x-wav":  "audio/wav",   # WAV from Safari/Firefox
+            "audio/x-flac": "audio/flac",
+            "audio/x-ogg":  "audio/ogg",
+            "audio/x-aiff": "audio/aiff",
+            "audio/m4a":    "audio/mp4",   # M4A container
+            "audio/x-m4a":  "audio/mp4",
+            "video/webm":   "audio/webm",  # WebM recorded as video container
+        }
+        return _ALIASES.get(mime_type, mime_type)
