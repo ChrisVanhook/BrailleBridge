@@ -4,6 +4,14 @@ import * as api from './api.js';
 
 const LOCAL_STORAGE_KEY = 'braille_saved_conversations';
 const ROLLING_CONTEXT_LIMIT = 4;
+const MIN_RECORDING_DURATION_MS = 1000;
+const MIN_RECORDING_BYTES = 1000;
+const preferredMimeTypes = [
+  'audio/webm;codecs=opus',
+  'audio/webm',
+  'audio/mp4',
+  'audio/wav'
+];
 
 const compactContextText = (text, maxLength = 700) => {
   const normalized = (text || '').replace(/\s+/g, ' ').trim();
@@ -56,6 +64,7 @@ function App() {
   const [loadingMessage, setLoadingMessage] = useState('');
   const [isProcessingAudio, setIsProcessingAudio] = useState(false);
   const [isProcessingReply, setIsProcessingReply] = useState(false);
+  const [recordingDuration, setRecordingDuration] = useState(0);
   const [toneEnabled, setToneEnabled] = useState(true);
   const [speakerEnabled, setSpeakerEnabled] = useState(false);
   const [summarizationEnabled, setSummarizationEnabled] = useState(true);
@@ -67,6 +76,8 @@ function App() {
   const mediaRecorderRef = useRef(null);
   const streamRef = useRef(null);
   const audioChunksRef = useRef([]);
+  const recordingStartTimeRef = useRef(null);
+  const recordingTimerRef = useRef(null);
 
   const checkBackendStatus = async () => {
     const result = await api.healthCheck();
@@ -230,6 +241,21 @@ function App() {
     }
   }, [handleError, processAudioResponse]);
 
+  const uploadRecordedAudio = useCallback(async (blob) => {
+    setIsProcessingAudio(true);
+    setLoadingMessage('Processing recorded audio...');
+
+    try {
+      const data = await api.uploadRecordedAudio(blob);
+      processAudioResponse(data);
+    } catch (err) {
+      handleError(`Failed to transcribe recorded audio: ${err.message}`);
+    } finally {
+      setIsProcessingAudio(false);
+      setLoadingMessage('');
+    }
+  }, [handleError, processAudioResponse]);
+
   const expandReply = useCallback(async () => {
     if (!replyInput.trim()) {
       handleError('Please type a reply before expanding.');
@@ -301,9 +327,14 @@ function App() {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       streamRef.current = stream;
-      const recorder = new MediaRecorder(stream);
+      const selectedMimeType = preferredMimeTypes.find((type) => MediaRecorder.isTypeSupported(type));
+      const recorder = selectedMimeType
+        ? new MediaRecorder(stream, { mimeType: selectedMimeType })
+        : new MediaRecorder(stream);
       mediaRecorderRef.current = recorder;
       audioChunksRef.current = [];
+      recordingStartTimeRef.current = Date.now();
+      setRecordingDuration(0);
 
       recorder.ondataavailable = (event) => {
         if (event.data.size > 0) {
@@ -312,7 +343,15 @@ function App() {
       };
 
       recorder.onstop = async () => {
-        const blob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
+        const durationMs = recordingStartTimeRef.current ? Date.now() - recordingStartTimeRef.current : 0;
+        recordingStartTimeRef.current = null;
+        if (recordingTimerRef.current) {
+          clearInterval(recordingTimerRef.current);
+          recordingTimerRef.current = null;
+        }
+
+        const blobType = recorder.mimeType || selectedMimeType || 'audio/webm';
+        const blob = new Blob(audioChunksRef.current, { type: blobType });
         audioChunksRef.current = [];
         if (streamRef.current) {
           streamRef.current.getTracks().forEach((track) => track.stop());
@@ -320,24 +359,29 @@ function App() {
         }
 
         setIsRecording(false);
-        setLoadingMessage('Transcribing...');
+        setRecordingDuration(0);
 
-        try {
-          await uploadAudio(blob);
-        } catch (err) {
-          handleError(`Failed to transcribe recorded audio: ${err.message}`);
-        } finally {
+        if (durationMs < MIN_RECORDING_DURATION_MS || blob.size < MIN_RECORDING_BYTES) {
+          handleError('Recording was too short or no audio was captured. Please try again.');
           setLoadingMessage('');
+          return;
         }
+
+        await uploadRecordedAudio(blob);
       };
 
-      recorder.start();
+      recorder.start(1000);
       setIsRecording(true);
       setLoadingMessage('Recording...');
+      recordingTimerRef.current = setInterval(() => {
+        if (recordingStartTimeRef.current) {
+          setRecordingDuration(Math.floor((Date.now() - recordingStartTimeRef.current) / 1000));
+        }
+      }, 1000);
     } catch (err) {
       handleError(`Failed to start recording: ${err.message}`);
     }
-  }, [backendConnected, handleError, uploadAudio]);
+  }, [backendConnected, handleError, uploadRecordedAudio]);
 
   const stopRecording = useCallback(() => {
     if (mediaRecorderRef.current && isRecording) {
@@ -398,6 +442,9 @@ function App() {
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((track) => track.stop());
       }
+      if (recordingTimerRef.current) {
+        clearInterval(recordingTimerRef.current);
+      }
     };
   }, [isRecording, replayMode, replayConversation, backendConnected, isLoggingActive, isProcessingAudio, isProcessingReply, saveConversation, startRecording, stopRecording]);
 
@@ -415,7 +462,7 @@ function App() {
           {isLoggingActive && <div className="status-pill status-active">Conversation logging: active</div>}
           {!isLoggingActive && currentConversation && <div className="status-pill status-paused">Conversation logging: stopped</div>}
           {!currentConversation && <div className="status-pill status-inactive">No active conversation log</div>}
-          {isRecording && <div className="status-pill status-recording">Recording</div>}
+          {isRecording && <div className="status-pill status-recording">Recording{recordingDuration > 0 ? ` ${recordingDuration}s` : '...'}</div>}
         </div>
       </header>
 
