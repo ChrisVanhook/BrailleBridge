@@ -15,62 +15,6 @@ export async function healthCheck() {
   }
 }
 
-export async function startConversation(options) {
-  const response = await fetch(`${API_BASE}/api/conversation/start`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ options })
-  });
-
-  if (!response.ok) {
-    throw new Error(`Failed to start conversation: ${response.status}`);
-  }
-
-  return await response.json();
-}
-
-export async function stopConversation(conversationId) {
-  const response = await fetch(`${API_BASE}/api/conversation/${conversationId}/stop`, {
-    method: 'POST'
-  });
-
-  if (!response.ok) {
-    throw new Error(`Failed to stop conversation: ${response.status}`);
-  }
-
-  return await response.json();
-}
-
-export async function getConversationLog(conversationId) {
-  const response = await fetch(`${API_BASE}/api/conversation/${conversationId}/log`);
-
-  if (!response.ok) {
-    throw new Error(`Failed to get conversation log: ${response.status}`);
-  }
-
-  return await response.json();
-}
-
-export async function uploadAudioChunk(conversationId, blob, isFinalSentence = true, sequenceId = null) {
-  const formData = new FormData();
-  formData.append('chunk', blob);
-  formData.append('is_final_sentence', isFinalSentence.toString());
-  if (sequenceId !== null) {
-    formData.append('sequence_id', sequenceId.toString());
-  }
-
-  const response = await fetch(`${API_BASE}/api/conversation/${conversationId}/audio-chunk`, {
-    method: 'POST',
-    body: formData
-  });
-
-  if (!response.ok) {
-    throw new Error(`Failed to upload audio chunk: ${response.status}`);
-  }
-
-  return await response.json();
-}
-
 export async function uploadAudioEvaluation(file) {
   const formData = new FormData();
   formData.append('file', file);
