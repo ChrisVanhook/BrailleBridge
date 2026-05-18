@@ -10,7 +10,7 @@ const preferredMimeTypes = [
   'audio/webm;codecs=opus',
   'audio/webm',
   'audio/mp4',
-  'audio/wav'
+  'audio/ogg;codecs=opus'
 ];
 
 const compactContextText = (text, maxLength = 700) => {
@@ -78,6 +78,8 @@ function App() {
   const audioChunksRef = useRef([]);
   const recordingStartTimeRef = useRef(null);
   const recordingTimerRef = useRef(null);
+  const errorTimerRef = useRef(null);
+  const uploadAbortControllerRef = useRef(null);
 
   const checkBackendStatus = async () => {
     const result = await api.healthCheck();
@@ -102,8 +104,9 @@ function App() {
   };
 
   const handleError = useCallback((message) => {
+    if (errorTimerRef.current) clearTimeout(errorTimerRef.current);
     setError(message);
-    setTimeout(() => setError(''), 5000);
+    errorTimerRef.current = setTimeout(() => setError(''), 5000);
   }, []);
 
   const createConversation = () => {
@@ -204,6 +207,9 @@ function App() {
     const joinedText = compactText(segmentTexts.join('\n\n').trim());
     const transcriptionSource = results[0]?.metrics?.transcription_source || results[0]?.transcription_source || 'unknown';
 
+    setReplayMode(false);
+    setReplayConversation(null);
+    setReplayIndex(-1);
     setBrailleOutput(joinedText);
     setBrailleSource(transcriptionSource);
     setBrailleMode(summarizationEnabled ? 'Summarized' : 'Full');
@@ -242,17 +248,21 @@ function App() {
   }, [handleError, processAudioResponse]);
 
   const uploadRecordedAudio = useCallback(async (blob) => {
+    const controller = new AbortController();
+    uploadAbortControllerRef.current = controller;
     setIsProcessingAudio(true);
     setLoadingMessage('Processing recorded audio...');
 
     try {
-      const data = await api.uploadRecordedAudio(blob);
+      const data = await api.uploadRecordedAudio(blob, controller.signal);
       processAudioResponse(data);
     } catch (err) {
+      if (err.name === 'AbortError') return;
       handleError(`Failed to transcribe recorded audio: ${err.message}`);
     } finally {
       setIsProcessingAudio(false);
       setLoadingMessage('');
+      uploadAbortControllerRef.current = null;
     }
   }, [handleError, processAudioResponse]);
 
@@ -343,9 +353,6 @@ function App() {
       };
 
       recorder.onstop = async () => {
-        // Wait one microtask tick so any final ondataavailable event fires first
-        await new Promise((resolve) => setTimeout(resolve, 0));
-
         const durationMs = recordingStartTimeRef.current ? Date.now() - recordingStartTimeRef.current : 0;
         recordingStartTimeRef.current = null;
         if (recordingTimerRef.current) {
@@ -362,16 +369,15 @@ function App() {
         }
 
         setRecordingDuration(0);
+        setIsRecording(false);
 
         if (durationMs < MIN_RECORDING_DURATION_MS || blob.size < MIN_RECORDING_BYTES) {
-          setIsRecording(false);
           handleError('Recording was too short or no audio was captured. Please try again.');
           setLoadingMessage('');
           return;
         }
 
         await uploadRecordedAudio(blob);
-        setIsRecording(false);
       };
 
       recorder.start(1000);
@@ -392,10 +398,12 @@ function App() {
   }, [backendConnected, handleError, uploadRecordedAudio]);
 
   const stopRecording = useCallback(() => {
-    if (mediaRecorderRef.current && isRecording) {
-      mediaRecorderRef.current.stop();
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state === 'recording') {
+      recorder.requestData();
+      recorder.stop();
     }
-  }, [isRecording]);
+  }, []);
 
   const loadSavedConversationsOptions = () => savedConversations.map((conversation) => (
     <option key={conversation.convo_id} value={conversation.convo_id}>
@@ -410,7 +418,7 @@ function App() {
 
   // Ref so the shortcut handler always reads the latest values without re-registering
   const shortcutStateRef = useRef({});
-  shortcutStateRef.current = { isRecording, replayMode, replayConversation, startRecording, stopRecording, saveConversation };
+  shortcutStateRef.current = { isRecording, isProcessingAudio, replayMode, replayConversation, startRecording, stopRecording, saveConversation };
 
   useEffect(() => {
     checkBackendStatus();
@@ -421,10 +429,11 @@ function App() {
     const handleShortcut = (event) => {
       if (!event.altKey || event.ctrlKey || event.metaKey) return;
       const key = event.key.toLowerCase();
-      const { isRecording, replayMode, replayConversation, startRecording, stopRecording, saveConversation } = shortcutStateRef.current;
+      const { isRecording, isProcessingAudio, replayMode, replayConversation, startRecording, stopRecording, saveConversation } = shortcutStateRef.current;
 
       if (key === 'r') {
         event.preventDefault();
+        if (isProcessingAudio) return;
         if (isRecording) stopRecording(); else startRecording();
       }
       if (key === 's') {
@@ -452,6 +461,9 @@ function App() {
       }
       if (recordingTimerRef.current) {
         clearInterval(recordingTimerRef.current);
+      }
+      if (uploadAbortControllerRef.current) {
+        uploadAbortControllerRef.current.abort();
       }
     };
   }, []);

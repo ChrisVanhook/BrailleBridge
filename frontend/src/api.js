@@ -33,15 +33,16 @@ export async function uploadAudioEvaluation(file) {
   return await response.json();
 }
 
-export async function uploadRecordedAudio(fileOrBlob) {
+export async function uploadRecordedAudio(fileOrBlob, signal) {
   const formData = new FormData();
-  const ext = fileOrBlob.type?.includes('mp4') ? 'mp4' : fileOrBlob.type?.includes('wav') ? 'wav' : 'webm';
+  const ext = fileOrBlob.type?.includes('mp4') ? 'mp4' : fileOrBlob.type?.includes('wav') ? 'wav' : fileOrBlob.type?.includes('ogg') ? 'ogg' : 'webm';
   formData.append('file', fileOrBlob, `recording.${ext}`);
   formData.append('split_by_numbered_markers', 'false');
 
   const response = await fetch(`${API_BASE}/api/process/uploaded-audio?split_by_numbered_markers=false`, {
     method: 'POST',
-    body: formData
+    body: formData,
+    signal
   });
 
   if (!response.ok) {
