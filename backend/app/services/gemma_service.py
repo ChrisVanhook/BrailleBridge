@@ -180,6 +180,10 @@ class GemmaService:
                 prompt = """Transcribe this audio exactly.
 
 Important formatting rules:
+- If the audio contains no clear speech, return exactly: NO_SPEECH_DETECTED
+- Do not invent speech.
+- Do not generate example numbered lists.
+- Return only words actually spoken.
 - Preserve numbered markers in numeric form.
 - If the speaker says "Number one", output "Number 1."
 - If the speaker says "Number two", output "Number 2."

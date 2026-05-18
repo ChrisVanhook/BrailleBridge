@@ -123,6 +123,10 @@ async def process_uploaded_audio(
         transcripts, transcription_source = await transcription.transcribe_uploaded_audio(
             audio_data, mime_type, split_by_numbered_markers
         )
+        transcripts = [transcript.strip() for transcript in transcripts if transcript and transcript.strip()]
+        if not transcripts or all(transcript == "NO_SPEECH_DETECTED" for transcript in transcripts):
+            raise HTTPException(status_code=422, detail="No clear speech was detected in the audio.")
+
         print(
             "Uploaded audio received: "
             f"segments={len(transcripts)}, split_by_numbered_markers={split_by_numbered_markers}, "
@@ -195,6 +199,8 @@ async def process_uploaded_audio(
             evaluation_results=evaluation_results,
             aggregate_metrics=aggregate_metrics
         )
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Audio processing failed: {str(e)}")
 
