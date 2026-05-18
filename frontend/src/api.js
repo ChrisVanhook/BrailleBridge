@@ -27,7 +27,25 @@ export async function uploadAudioEvaluation(file) {
   });
 
   if (!response.ok) {
-    throw new Error(`Failed to upload audio: ${response.status}`);
+    throw new Error(await getErrorMessage(response, 'Failed to upload audio'));
+  }
+
+  return await response.json();
+}
+
+export async function uploadRecordedAudio(fileOrBlob) {
+  const formData = new FormData();
+  const ext = fileOrBlob.type?.includes('mp4') ? 'mp4' : fileOrBlob.type?.includes('wav') ? 'wav' : 'webm';
+  formData.append('file', fileOrBlob, `recording.${ext}`);
+  formData.append('split_by_numbered_markers', 'false');
+
+  const response = await fetch(`${API_BASE}/api/process/uploaded-audio?split_by_numbered_markers=false`, {
+    method: 'POST',
+    body: formData
+  });
+
+  if (!response.ok) {
+    throw new Error(await getErrorMessage(response, 'Failed to process recorded audio'));
   }
 
   return await response.json();
@@ -54,4 +72,13 @@ export async function expandReply(inputText, context = null) {
   }
 
   return await response.json();
+}
+
+async function getErrorMessage(response, fallback) {
+  try {
+    const data = await response.json();
+    return data.detail || `${fallback}: ${response.status}`;
+  } catch {
+    return `${fallback}: ${response.status}`;
+  }
 }
