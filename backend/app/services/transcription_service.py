@@ -40,6 +40,8 @@ class TranscriptionService:
     def _normalize_mime_type(self, mime_type: str) -> str:
         """Map common browser/file MIME aliases to Gemini-supported audio MIME types."""
         mime_type = (mime_type or "audio/webm").lower()
+        # Strip codec parameters (e.g. audio/webm;codecs=opus → audio/webm)
+        mime_type = mime_type.split(";")[0].strip()
         if mime_type in {"audio/m4a", "audio/x-m4a"}:
             return "audio/mp4"
         return mime_type
