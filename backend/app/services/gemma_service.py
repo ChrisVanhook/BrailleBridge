@@ -1,12 +1,12 @@
 import os
 import json
 import asyncio
-from typing import Dict, Any, Tuple, Union, Optional
+from typing import Dict, Any, List, Tuple, Union, Optional
 
-DEFAULT_SUMMARY_MODEL = "gemini-1.5-flash"
-DEFAULT_TRANSCRIPTION_MODEL = "gemini-1.5-flash"
+DEFAULT_SUMMARY_MODEL = "gemma-4-31b-it"
+DEFAULT_TRANSCRIPTION_MODEL = "gemini-2.5-flash"
 DEFAULT_SUMMARY_FALLBACK_MODEL = "gemini-2.5-flash"
-DEFAULT_TRANSCRIPTION_FALLBACK_MODEL = "gemini-2.5-flash"
+DEFAULT_TRANSCRIPTION_FALLBACK_MODEL = "gemini-1.5-flash"
 
 class GemmaService:
     def __init__(self):
@@ -45,6 +45,12 @@ class GemmaService:
         return bool(self.gemma_api_key)
 
     async def _run_sdk_generate_content(self, model: str, contents):
+        """Run Gemini SDK generate_content without blocking the event loop.
+
+        Keep all model calls on the official SDK path. This mirrors the working
+        call pattern used by expand_reply and avoids drifting back to direct HTTP
+        or Ollama-style local calls when this file is regenerated.
+        """
         loop = asyncio.get_event_loop()
         return await loop.run_in_executor(
             None,
@@ -53,6 +59,51 @@ class GemmaService:
                 contents=contents,
             ),
         )
+
+    async def _generate_text_with_sdk(
+        self,
+        *,
+        action: str,
+        models: List[str],
+        contents,
+        primary_model: str,
+        source_prefix: str,
+    ) -> Tuple[str, str]:
+        """Generate text using the Gemini SDK and return (text, source).
+
+        This is the shared SDK implementation used by summarize_text,
+        classify_tone, and expand_reply. It intentionally follows the same SDK
+        method shape as expand_reply:
+
+            await self._run_sdk_generate_content(model=model, contents=prompt)
+
+        Source values are:
+        - "gemini" for the configured primary model
+        - "gemini_fallback" for the configured fallback model
+        """
+        for model in models:
+            if not model:
+                continue
+
+            self._log_request(action, model)
+
+            try:
+                response = await self._run_sdk_generate_content(
+                    model=model,
+                    contents=contents,
+                )
+                response_text = self._extract_response_text(response)
+                if response_text:
+                    source = "gemini" if model == primary_model else "gemini_fallback"
+                    print(f"GemmaService: {source_prefix}_source={source}")
+                    return response_text, source
+
+                print(f"GemmaService: {source_prefix} failed for model {model}, status=empty_response")
+
+            except Exception as e:
+                print(f"GemmaService: {source_prefix} failed on model {model} ({type(e).__name__}: {e})")
+
+        return "", ""
 
     def _make_audio_part(self, audio_data: bytes, mime_type: str):
         if self.genai_types is None:
@@ -174,56 +225,69 @@ Important formatting rules:
             print("GemmaService: summarization_source=deterministic_fallback")
             return self._deterministic_summarization_fallback(text, mode), "deterministic_fallback"
 
-        models = [self.gemma_summary_model, self.fallback_summary_model]
-        prompt = self._build_tactile_summary_prompt(text, mode)
-
-        for model in models:
-            if not model:
-                continue
-
-            self._log_request("summarize", model)
-
-            try:
-                response = await self._run_sdk_generate_content(
-                    model=model,
-                    contents=prompt,
-                )
-                summary = self._extract_response_text(response)
-                if summary:
-                    source = "gemini" if model == self.gemma_summary_model else "gemini_fallback"
-                    print(f"GemmaService: summarization_source={source}")
-                    return summary, source
-
-                print(f"GemmaService: summarization failed for model {model}, status=empty_response")
-
-            except Exception as e:
-                print(f"GemmaService: summarization failed on model {model} ({type(e).__name__}: {e})")
+        summary, source = await self._generate_text_with_sdk(
+            action="summarize",
+            models=[self.gemma_summary_model, self.fallback_summary_model],
+            contents=self._build_tactile_summary_prompt(text, mode),
+            primary_model=self.gemma_summary_model,
+            source_prefix="summarization",
+        )
+        if summary:
+            return summary, source
 
         print("GemmaService: summarization_source=deterministic_fallback")
         return self._deterministic_summarization_fallback(text, mode), "deterministic_fallback"
 
     def _build_tactile_summary_prompt(self, text: str, mode: str) -> str:
         """Build a prompt for tactile-bandwidth-aware summarization."""
-        base_prompt = f"""Summarize the following text for display on a refreshable braille display.
+        length_guidance = {
+            "compact": "Use the shortest complete version possible, but do not remove critical entities.",
+            "balanced": "Use a concise but complete version. Prefer clarity over extreme brevity.",
+            "verbose": "Preserve most details while improving readability for tactile display.",
+        }.get(mode, "Use a concise but complete version. Prefer clarity over extreme brevity.")
 
-Key requirements:
-- Preserve names, dates, times, locations, room numbers, urgent instructions, and action items
-- Be concise and readable for tactile reading
-- Do not simply truncate - create coherent summaries
-- Focus on actionable information and key details
+        return f"""You are preparing incoming speech for a deafblind user reading on a refreshable braille display.
 
-Text to summarize: {text}
+    This is not a generic summary. It is an accessibility-critical tactile reading output.
 
-Mode: {mode} (compact=very brief, balanced=moderate detail, verbose=more detail)
+    Goal:
+    Compress the message only enough to make it efficient to read by touch while preserving all information needed for the user to act, respond, navigate, arrive, call back, bring items, or remember commitments.
 
-Summary:"""
+    Audience:
+    - The reader may rely on this braille output as their only access to the spoken message.
+    - Do not remove details that would change what the user can do next.
 
-        if mode == "compact":
-            return base_prompt + " (Keep under 50 characters if possible)"
-        elif mode == "balanced":
-            return base_prompt + " (Keep under 100 characters if possible)"
-        else:  # verbose
-            return base_prompt + " (Keep under 200 characters if possible)"
+    Must preserve exactly when present:
+    - names and titles
+    - dates and days
+    - times
+    - phone numbers and callback numbers
+    - addresses, locations, buildings, floors, and room numbers
+    - appointment details
+    - deadlines
+    - prices or quantities
+    - medication, medical, legal, financial, or safety details
+    - urgent instructions
+    - action items
+    - required items to bring
+    - negations such as not, do not, cannot, cancelled, delayed, changed
+
+    Style:
+    - Use clear, direct sentences.
+    - Keep entities and numbers exact.
+    - Remove filler, greetings, repetition, and small talk.
+    - Do not invent details.
+    - Do not simply truncate.
+    - If the text is already short, keep it mostly unchanged.
+    - If unsure whether a detail matters, preserve it.
+
+    Mode: {mode}
+    Length guidance: {length_guidance}
+
+    Incoming speech:
+    {text}
+
+    Braille display output:"""
 
     async def classify_tone(self, text: str) -> Dict[str, Any]:
         """Classify tone using the Gemini SDK or deterministic fallback."""
@@ -239,27 +303,15 @@ Return only JSON with this shape:
 
 Text: {text}"""
 
-        for model in models:
-            if not model:
-                continue
-
-            self._log_request("classify-tone", model)
-            try:
-                response = await self._run_sdk_generate_content(
-                    model=model,
-                    contents=prompt,
-                )
-                response_text = self._extract_response_text(response)
-
-                if response_text:
-                    return self._parse_tone_response(response_text)
-
-                print(
-                    "GemmaService: tone classification failed "
-                    f"model={model}, status=empty_response, response_text={str(response)[:500]}"
-                )
-            except Exception as e:
-                print(f"GemmaService: tone classification failed model={model}, error={type(e).__name__}: {e}")
+        response_text, _source = await self._generate_text_with_sdk(
+            action="classify-tone",
+            models=models,
+            contents=prompt,
+            primary_model=self.gemma_summary_model,
+            source_prefix="tone_classification",
+        )
+        if response_text:
+            return self._parse_tone_response(response_text)
 
         return self._deterministic_tone_fallback(text)
 
@@ -293,7 +345,14 @@ Text: {text}"""
         preserve_entities: bool = True,
         context: Optional[Dict[str, Any]] = None,
     ) -> Tuple[str, str]:
-        """Expand reply text using the Gemini SDK or deterministic fallback."""
+        """Expand reply text using the Gemini SDK or deterministic fallback.
+        
+        Args:
+            text: The abbreviated reply text to expand
+            style: The speaking style (e.g., 'spoken_conversation')
+            preserve_entities: Whether to preserve names, dates, times, etc.
+            context: Optional conversation context dict with 'recent_incoming' and/or 'recent_braille_output' keys
+        """
         if not self._ensure_client():
             print("GemmaService: reply_expansion_source=deterministic_fallback")
             return self._deterministic_reply_expansion_fallback(text), "deterministic_fallback"
@@ -304,80 +363,42 @@ Text: {text}"""
             if preserve_entities
             else "Keep the same meaning."
         )
-        context_block = self._build_reply_context_block(context)
-        prompt = f"""Expand this abbreviated plaintext reply into natural spoken conversation.
+        
+        context_section = ""
+        if context:
+            if context.get("recent_incoming"):
+                context_section += f"Recent incoming message: {context['recent_incoming']}\n"
+            if context.get("recent_braille_output"):
+                context_section += f"Context from incoming message: {context['recent_braille_output']}\n"
+        
+        prompt = f"""You are expanding a shorthand reply authored by the deafblind user.
+The reply is being sent as a response to the most recent incoming message.
+Use first person for the user's commitments, actions, and availability.
+Do not rewrite the reply as instructions directed at the user.
+Use the conversation context only to resolve references and understand intent.
 
 Style: {style}
-{context_block}
-Important:
-- The shorthand reply is authored by the deafblind user.
-- It is a response to the most recent incoming message.
-- Use first person for the user's commitments/actions.
-- Do not convert the reply into instructions directed at the user.
-- Preserve names, dates, times, room numbers, phone numbers, and locations.
 {entity_instruction}
 Return only the expanded reply text.
+"""
+        
+        if context_section:
+            prompt += f"\n{context_section}"
+        
+        prompt += f"\nReply: {text}"
 
-Reply: {text}"""
-
-        for model in models:
-            if not model:
-                continue
-
-            self._log_request("expand-reply", model)
-
-            try:
-                response = await self._run_sdk_generate_content(
-                    model=model,
-                    contents=prompt,
-                )
-                expanded = self._extract_response_text(response)
-                if expanded:
-                    source = "gemini" if model == self.gemma_summary_model else "gemini_fallback"
-                    print(f"GemmaService: reply_expansion_source={source}")
-                    return expanded, source
-
-                print(f"GemmaService: reply expansion failed for model {model}, status=empty_response")
-
-            except Exception as e:
-                print(f"GemmaService: reply expansion failed on model {model} ({type(e).__name__}: {e})")
+        expanded, source = await self._generate_text_with_sdk(
+            action="expand-reply",
+            models=models,
+            contents=prompt,
+            primary_model=self.gemma_summary_model,
+            source_prefix="reply_expansion",
+        )
+        if expanded:
+            return expanded, source
 
         print("GemmaService: reply_expansion_source=deterministic_fallback")
         return self._deterministic_reply_expansion_fallback(text), "deterministic_fallback"
-
-    def _build_reply_context_block(self, context: Optional[Dict[str, Any]]) -> str:
-        """Build a compact optional context block for reply expansion."""
-        if not context:
-            return ""
-
-        lines = ["Recent context:"]
-        recent_incoming = str(context.get("recent_incoming") or "").strip()
-        recent_braille_output = str(context.get("recent_braille_output") or "").strip()
-        recent_entries = context.get("recent_entries")
-
-        if recent_incoming:
-            lines.append(f"recent_incoming: {recent_incoming}")
-        if recent_braille_output:
-            lines.append(f"recent_braille_output: {recent_braille_output}")
-        if isinstance(recent_entries, list) and recent_entries:
-            compact_entries = []
-            for entry in recent_entries[:4]:
-                if not isinstance(entry, dict):
-                    continue
-                entry_type = str(entry.get("type") or "entry").strip()
-                entry_text = str(entry.get("text") or "").strip()
-                typed_reply = str(entry.get("typed_reply") or "").strip()
-                if not entry_text and not typed_reply:
-                    continue
-                if typed_reply:
-                    compact_entries.append(f"- {entry_type}: {entry_text} (typed: {typed_reply})")
-                else:
-                    compact_entries.append(f"- {entry_type}: {entry_text}")
-            if compact_entries:
-                lines.append("recent_entries:")
-                lines.extend(compact_entries)
-
-        return "\n".join(lines) + "\n" if len(lines) > 1 else ""
 
     def _deterministic_transcription_fallback(self, audio_data: bytes) -> str:
         """Deterministic fallback for transcription when APIs unavailable."""
